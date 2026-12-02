@@ -5,6 +5,7 @@ import { formatNotice } from '../i18n/formatNotice'
 import Link from '../i18n/LocalizedLink'
 import { localizeHref } from '../i18n/routes'
 import { useAuth } from '../hooks/useAuth'
+import LinearStoryImport from '../components/projects/LinearStoryImport'
 import {
   addProjectMemberByEmail,
   checkCanManageProject,
@@ -246,6 +247,7 @@ function ProjectInsightList({ title, items, emptyText, defaultOpen = false }) {
 
 function ProjectDetailPage() {
   const t = useCopy('projectDetail')
+  const importCopy = useCopy('linearStoryImport')
   const tInsights = useCopy('projectInsights')
   const { language, preview } = useLanguage()
   const { projectId } = useParams()
@@ -383,8 +385,8 @@ function ProjectDetailPage() {
     [kanbanColumns],
   )
   const planningStorySessionById = useMemo(
-    () => getPlanningStorySessionIndex(planningSessions, planningSessionStoriesBySession),
-    [planningSessionStoriesBySession, planningSessions],
+    () => getPlanningStorySessionIndex(planningSessions, planningSessionStoriesBySession, [...projectStories, ...kanbanStories]),
+    [planningSessionStoriesBySession, planningSessions, projectStories, kanbanStories],
   )
   const projectInsightCandidateCards = useMemo(() => {
     if (!projectInsights?.estimation_candidates?.length) return []
@@ -2934,6 +2936,12 @@ function ProjectDetailPage() {
           </div>
         </div>
 
+        {canManageProjectMembers ? (
+          <LinearStoryImport key={projectId} projectId={projectId} onImported={() => {
+            void Promise.all([loadProjectStories(), loadProjectKanban(), loadProjectStoryStatusCounts()])
+          }} />
+        ) : null}
+
         <div className={`project-detail-page__story-guidance project-detail-page__story-guidance--${storyOperationalGuidance.tone}`}>
           <div>
             <span>{t('board_guidance')}</span>
@@ -3534,6 +3542,7 @@ function ProjectDetailPage() {
                   ) : null}
                 </div>
                 <div className="project-detail-page__story-meta">
+                  {story.imported ? <span>{importCopy('imported_badge')}</span> : null}
                   <span>{formatProjectDateTime(story.created_at, language)}</span>
                   {canUpdateStoryStatus ? (
                     <label className="project-detail-page__story-status">

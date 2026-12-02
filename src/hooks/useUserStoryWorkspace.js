@@ -19,6 +19,7 @@ import {
 } from '../constants/app'
 import { defaultStoryFormat } from '../utils/storyFormat'
 import { copyTextToClipboard } from '../utils/storyExport'
+import { getImportedStoryEdits, mapImportedStory } from '../utils/importedStory'
 
 const generationErrorKeys = {
   INVALID_INPUT: 'generation_invalid',
@@ -44,6 +45,7 @@ export function parseTextList(value) {
 }
 
 function mapStoryRowToGeneratedResult(story) {
+  if (story.import_source) return mapImportedStory(story)
   return {
     ...normalizeUserStoryGeneration({
       title: story.title,
@@ -320,6 +322,7 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
   function handleEditDraftChange(field, value) {
     setEditDraft((prev) => {
       if (field === 'acceptance_criteria') {
+        if (result?.importSource) return { ...prev, acceptance_criteria: value ? value.split('\n') : [] }
         return { ...prev, acceptance_criteria: parseTextList(value) }
       }
       return { ...prev, [field]: value }
@@ -433,26 +436,34 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
     const safeTitle = editDraft.title.trim()
     const safeUserStory = editDraft.user_story.trim()
     const safeCriteria = editDraft.acceptance_criteria
+    const imported = Boolean(result.importSource)
 
-    if (!safeTitle || !safeUserStory || safeCriteria.length === 0) {
+    if (!safeTitle || (!imported && (!safeUserStory || safeCriteria.length === 0))) {
+      if (imported) {
+        setSaveMessage({ key: 'import_title_required', tone: 'error' })
+        return
+      }
       setSaveMessage({ key: 'enter_a_title_user_story_and', tone: 'error' })
       return
     }
 
+    const changes = imported ? getImportedStoryEdits(result, editDraft) : {
+      title: safeTitle,
+      user_story: safeUserStory,
+      acceptance_criteria: toNullableText(safeCriteria),
+    }
     setIsSavingEdits(true)
     const response = await updateUserStory(
       selectedStoryId,
-      {
-        title: safeTitle,
-        user_story: safeUserStory,
-        acceptance_criteria: toNullableText(safeCriteria),
-      },
+      changes,
       userId,
+      { expectedUpdatedAt: imported ? result.updatedAt : null },
     )
     setIsSavingEdits(false)
 
     if (!response.success || !response.data?.[0]) {
-      setSaveMessage({ key: 'version_save_failed', tone: 'error' })
+      const conflict = imported && (response.success || response.error?.code === '40001')
+      setSaveMessage({ key: conflict ? 'import_story_edit_conflict' : 'version_save_failed', tone: 'error' })
       return
     }
 

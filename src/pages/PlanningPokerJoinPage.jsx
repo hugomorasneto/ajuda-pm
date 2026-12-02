@@ -471,8 +471,8 @@ function PlanningPokerJoinPage() {
     return getPlanningSessionProgressById(accessiblePlanningSessions, accessiblePlanningStoriesBySession, t)
   }, [t, accessiblePlanningSessions, accessiblePlanningStoriesBySession])
   const activePlanningStorySessionByStoryId = useMemo(() => {
-    return getActivePlanningStorySessionByStoryId(planningSessions, planningSessionStoriesBySession)
-  }, [planningSessionStoriesBySession, planningSessions])
+    return getActivePlanningStorySessionByStoryId(planningSessions, planningSessionStoriesBySession, readyStories)
+  }, [planningSessionStoriesBySession, planningSessions, readyStories])
   const readyStoriesWithoutActiveSession = useMemo(
     () => readyStories.filter((story) => !activePlanningStorySessionByStoryId[story.id]),
     [activePlanningStorySessionByStoryId, readyStories],
@@ -1156,6 +1156,11 @@ function PlanningPokerJoinPage() {
     setIsCreatingPlanningSession(false)
 
     if (!response.success || !response.data) {
+      if (response.error?.message === 'IMPORT_PLANNING_SELECTION_CHANGED') {
+        await loadSelectedProjectContext()
+        setPlanningMessage('imported_story_selection_changed')
+        return
+      }
       setPlanningMessage('could_not_create_a_planning_poker_session')
       return
     }
