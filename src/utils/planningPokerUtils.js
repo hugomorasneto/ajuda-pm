@@ -140,14 +140,28 @@ export function getPlanningSessionProgressById(sessions = [], storiesBySession =
   }, {})
 }
 
-export function getActivePlanningStorySessionByStoryId(sessions = [], storiesBySession = {}) {
+function indexCurrentStoryIdsByGroup(stories) {
+  return new Map(stories.map((story) => [story.story_group_id ?? story.story_group_key, story.id]))
+}
+
+function getEffectivePlanningStoryId(item, currentByGroup) {
+  const source = item.user_story
+  if (source?.import_provider === 'linear' && source.story_group_id) {
+    return currentByGroup.get(source.story_group_id) ?? item.user_story_id
+  }
+  return item.user_story_id
+}
+
+export function getActivePlanningStorySessionByStoryId(sessions = [], storiesBySession = {}, currentStories = []) {
+  const currentByGroup = indexCurrentStoryIdsByGroup(currentStories)
   return sessions.reduce((storySessionById, session) => {
     if (!LIVE_PLANNING_SESSION_STATUSES.includes(session.status)) return storySessionById
 
     const stories = storiesBySession[session.id] ?? []
     stories.forEach((story) => {
-      if (story.user_story_id && !storySessionById[story.user_story_id]) {
-        storySessionById[story.user_story_id] = session
+      const id = getEffectivePlanningStoryId(story, currentByGroup)
+      if (id && !storySessionById[id]) {
+        storySessionById[id] = session
       }
     })
 
@@ -155,7 +169,8 @@ export function getActivePlanningStorySessionByStoryId(sessions = [], storiesByS
   }, {})
 }
 
-export function getPlanningStorySessionIndex(sessions = [], storiesBySession = {}) {
+export function getPlanningStorySessionIndex(sessions = [], storiesBySession = {}, currentStories = []) {
+  const currentByGroup = indexCurrentStoryIdsByGroup(currentStories)
   const entries = sessions.flatMap((session) =>
     (storiesBySession[session.id] ?? []).map((story) => {
       const isLive = LIVE_PLANNING_SESSION_STATUSES.includes(session.status)
@@ -167,7 +182,7 @@ export function getPlanningStorySessionIndex(sessions = [], storiesBySession = {
         priority: isLive ? 0 : hasEstimate ? 1 : 2,
         session,
         story,
-        storyId: story.user_story_id,
+        storyId: getEffectivePlanningStoryId(story, currentByGroup),
       }
     }),
   )

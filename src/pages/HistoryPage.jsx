@@ -9,6 +9,7 @@ import VersionTimeline from '../components/workspace/VersionTimeline'
 import { getResolvedQualityScore, getScoreMeta } from '../components/workspace/qualityScoreUtils'
 import { formatDateTime, parseTextList } from '../hooks/useUserStoryWorkspace'
 import { useAuth } from '../hooks/useAuth'
+import { mapImportedStory } from '../utils/importedStory'
 import {
   getUserStoryById,
   listStoryHistoryGroups,
@@ -170,6 +171,7 @@ function buildSinceIso(period) {
 
 function mapStoryRowToResult(story) {
   if (!story) return null
+  if (story.import_source || story.imported) return mapImportedStory(story)
 
   return {
     title: story.title,
@@ -293,6 +295,7 @@ function HistoryListState({ isLoading, loadError, hasItems }) {
 
 function HistoryPage() {
   const t = useCopy('history')
+  const importCopy = useCopy('linearStoryImport')
   const storyFormat = useCopy('storyFormat')
   const { language, preview } = useLanguage()
   const formatNumber = new Intl.NumberFormat(language).format
@@ -879,7 +882,8 @@ function HistoryPage() {
     itemCount: items.length,
   }, formatNumber)
   const selectedGroupKey = selectedStory?.story_group_id ?? selectedStory?.id ?? null
-  const canAssignSelectedStoryProject = Boolean(selectedStory?.id && selectedStory.user_id === userId)
+  const isSelectedStoryImported = Boolean(selectedStory?.imported || selectedStory?.import_source)
+  const canAssignSelectedStoryProject = Boolean(selectedStory?.id && selectedStory.user_id === userId && !isSelectedStoryImported)
   const canPrepareSelectedStory = Boolean(selectedStory?.id && selectedStory.user_id === userId)
   const selectedProjectName = getProjectName(selectedStory, projects, t)
   const selectedVersionCount = Math.max(versions.length, getVersionCount(selectedStory))
@@ -1350,6 +1354,7 @@ function HistoryPage() {
                     <p className="history-page__eyebrow">{t('selected_preview')}</p>
                     <h2 title={selectedStory.title}>{selectedStory.title}</h2>
                     <div className="history-preview__badges" aria-label={t('selected_artifact_summary')}>
+                      {isSelectedStoryImported ? <span>{importCopy('imported_badge')}</span> : null}
                       <span title={getStatusLabel(selectedStory.status, t)}>{getStatusLabel(selectedStory.status, t)}</span>
                       <span title={selectedProjectName}>{selectedProjectName}</span>
                       <span title={getVersionLabel(selectedVersionCount)}>{getVersionLabel(selectedVersionCount)}</span>
@@ -1504,7 +1509,7 @@ function HistoryPage() {
                       </select>
                     </label>
                     <p>
-                      {canAssignSelectedStoryProject
+                      {isSelectedStoryImported ? importCopy('project_bound') : canAssignSelectedStoryProject
                         ? t('use_projects_to_group_older_artifacts')
                         : t('shared_stories_are_read_only')}
                     </p>
@@ -1526,7 +1531,7 @@ function HistoryPage() {
                   <section className="history-preview__story">
                     <p className="history-page__eyebrow">{t('user_story')}</p>
                     <h3>{t('main_statement')}</h3>
-                    <p>{selectedResult.user_story}</p>
+                    <p className={isSelectedStoryImported ? 'history-preview__import-text' : undefined}>{selectedResult.user_story}</p>
                   </section>
 
                   <section>
@@ -1534,11 +1539,15 @@ function HistoryPage() {
                     <h3>{t('checklist_summary')}</h3>
                     {previewCriteria.length > 0 ? (
                       <>
-                        <ol className="history-preview__criteria">
-                          {previewCriteria.map((criterion) => (
-                            <li key={criterion}>{criterion}</li>
-                          ))}
-                        </ol>
+                        {isSelectedStoryImported ? (
+                          <p className="history-preview__import-text">{previewCriteria.join('\n')}</p>
+                        ) : (
+                          <ol className="history-preview__criteria">
+                            {previewCriteria.map((criterion) => (
+                              <li key={criterion}>{criterion}</li>
+                            ))}
+                          </ol>
+                        )}
                         {hiddenCriteriaCount > 0 ? (
                           <p className="history-preview__note">{t('additional_criteria', { count: hiddenCriteriaCount, value: formatNumber(hiddenCriteriaCount) })}</p>
                         ) : null}

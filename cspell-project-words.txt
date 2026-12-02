@@ -17,6 +17,7 @@ briefings
 Builder
 call
 card
+cards
 checklist
 checkbox
 checkout

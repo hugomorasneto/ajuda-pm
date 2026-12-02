@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabaseClient'
 const sessionColumns =
   'id, project_id, team_id, facilitator_id, name, status, scoring_scale, scoring_values, vote_time_limit_seconds, allow_revote, reveal_votes_after_all, allow_abstention, allow_observers, invite_code, started_at, completed_at, canceled_at, created_at, updated_at'
 const sessionStoryColumns =
-  'id, session_id, user_story_id, position, status, final_estimate, final_estimate_numeric, estimated_by, estimated_at, created_at, updated_at, user_story:user_stories(id, title, input_context, user_story, acceptance_criteria, estimation_status, created_at)'
+  'id, session_id, user_story_id, position, status, final_estimate, final_estimate_numeric, estimated_by, estimated_at, created_at, updated_at, user_story:user_stories(id, title, input_context, user_story, acceptance_criteria, estimation_status, created_at, story_group_id, import_provider:import_source->>provider)'
 const participantColumns =
   'id, session_id, user_id, display_name, role, status, joined_at, last_seen_at, created_at, updated_at'
 const roundColumns =

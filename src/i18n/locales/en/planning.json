@@ -1,4 +1,5 @@
 {
+  "imported_story_selection_changed": "An imported story changed or is already in a session. Review the refreshed selection.",
   "all": "All",
   "in_progress": "In progress",
   "draft": "Draft",

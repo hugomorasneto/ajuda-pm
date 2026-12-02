@@ -1,27 +1,27 @@
 import { supabase } from '../lib/supabaseClient'
 
 const baseStoryColumns =
-  'id, user_id, project_id, estimation_status, story_group_id, version_number, previous_version_id, regeneration_instruction, title, created_at, input_context, input_requirements, objective, user_story, acceptance_criteria, business_rules, gaps, qa_checklist, status'
+  'id, user_id, project_id, estimation_status, story_group_id, version_number, previous_version_id, regeneration_instruction, title, created_at, input_context, input_requirements, objective, user_story, acceptance_criteria, business_rules, gaps, qa_checklist, status, updated_at, import_source'
 
-export async function updateUserStory(id, data, userId) {
+export async function updateUserStory(id, data, userId, { expectedUpdatedAt } = {}) {
   try {
     if (!userId) {
       return { success: false, error: new Error('Usuário não autenticado.') }
     }
 
-    const { data: updatedRows, error } = await supabase
+    let query = supabase
       .from('user_stories')
       .update(data)
       .eq('id', id)
       .eq('user_id', userId)
-      .select(baseStoryColumns)
+    if (expectedUpdatedAt) query = query.eq('updated_at', expectedUpdatedAt)
+    const { data: updatedRows, error } = await query.select(baseStoryColumns)
 
     if (error) {
       console.error('Supabase updateUserStory error:', error)
       return { success: false, error }
     }
 
-    console.log('Supabase updateUserStory success:', updatedRows)
     return { success: true, data: updatedRows }
   } catch (error) {
     console.error('Unexpected updateUserStory error:', error)

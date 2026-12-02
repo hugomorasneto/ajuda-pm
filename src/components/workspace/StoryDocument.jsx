@@ -46,6 +46,7 @@ function StoryDocument({
   attentionRequestId = 0,
 }) {
   const t = useCopy('forge')
+  const importCopy = useCopy('linearStoryImport')
   const storyFormat = useCopy('storyFormat')
   const [editingField, setEditingField] = useState(null)
   const [isRefineOpen, setIsRefineOpen] = useState(false)
@@ -89,10 +90,11 @@ function StoryDocument({
   }
 
   const acceptanceText = (editDraft.acceptance_criteria || []).join('\n')
-  const titleValue = editDraft.title || result.title
-  const userStoryValue = editDraft.user_story || result.user_story
+  const source = result.importSource
+  const titleValue = source ? editDraft.title : editDraft.title || result.title
+  const userStoryValue = source ? editDraft.user_story : editDraft.user_story || result.user_story
   const criteriaValue =
-    editDraft.acceptance_criteria?.length > 0 ? editDraft.acceptance_criteria : result.acceptance_criteria
+    source || editDraft.acceptance_criteria?.length > 0 ? editDraft.acceptance_criteria : result.acceptance_criteria
   const currentStoryForExport = {
     ...result,
     title: titleValue,
@@ -179,9 +181,22 @@ function StoryDocument({
       <header className="story-document__header">
         <div className="story-document__header-copy">
           <div className="story-document__status-row">
-            <span className="story-document__meta-pill">{t('first_version_generated')}</span>
+            <span className="story-document__meta-pill">
+              {source ? importCopy('imported_id', { id: source.id }) : t('first_version_generated')}
+            </span>
           </div>
-          <h2>{titleValue}</h2>
+          {editingField === 'title' ? (
+            <label className="story-document__import-title">
+              <span>{importCopy('edit_title')}</span>
+              <input autoFocus value={editDraft.title} onChange={(event) => onEditDraftChange('title', event.target.value)} />
+            </label>
+          ) : <h2>{titleValue}</h2>}
+          {source && canEdit ? (
+            <button type="button" className="btn btn-ghost btn-small"
+              onClick={() => setEditingField((field) => field === 'title' ? null : 'title')}>
+              {editingField === 'title' ? t('done_editing') : importCopy('edit_title')}
+            </button>
+          ) : null}
           <p>{t('review_the_user_story_copy_it')}</p>
         </div>
 
@@ -300,9 +315,11 @@ function StoryDocument({
 
       <div className="story-document__body">
         <div className="story-document__primary-stack">
-          <StorySection eyebrow={t('goal')} title={t('what_should_this_version_solve')}>
-            <p>{result.objective}</p>
-          </StorySection>
+          {!source || result.objective ? (
+            <StorySection eyebrow={t('goal')} title={t('what_should_this_version_solve')}>
+              <p className={source ? 'story-document__import-text' : undefined}>{result.objective}</p>
+            </StorySection>
+          ) : null}
 
           <StorySection
             eyebrow={t('user_story')}
@@ -318,7 +335,7 @@ function StoryDocument({
                 onChange={(event) => onEditDraftChange('user_story', event.target.value)}
               />
             ) : (
-              <p className="story-document__highlight">{userStoryValue}</p>
+              <p className={`story-document__highlight${source ? ' story-document__import-text' : ''}`}>{userStoryValue}</p>
             )}
           </StorySection>
 
@@ -336,8 +353,12 @@ function StoryDocument({
                   value={acceptanceText}
                   onChange={(event) => onEditDraftChange('acceptance_criteria', event.target.value)}
                 />
-                <p className="story-document__section-note">{t('use_one_line_per_acceptance_criterion')}</p>
+                {source ? null : (
+                  <p className="story-document__section-note">{t('use_one_line_per_acceptance_criterion')}</p>
+                )}
               </>
+            ) : source ? (
+              <p className="story-document__import-text">{criteriaValue.join('\n') || importCopy('no_criteria')}</p>
             ) : (
               <ol className="story-document__ordered-list">
                 {criteriaValue.map((criterion) => (
@@ -346,6 +367,21 @@ function StoryDocument({
               </ol>
             )}
           </StorySection>
+          {source ? (
+            <details className="story-document__detail">
+              <summary>{importCopy('original_description')}</summary>
+              {source.url ? <a href={source.url} target="_blank" rel="noreferrer">{importCopy('open_in_linear')}</a> : null}
+              <dl className="story-document__import-metadata">
+                {['status', 'project', 'labels', 'parent'].filter((field) => source[field]).map((field) => (
+                  <div key={field}>
+                    <dt>{importCopy(field)}</dt>
+                    <dd>{source[field]}</dd>
+                  </div>
+                ))}
+              </dl>
+              <pre className="story-document__import-text">{source.description}</pre>
+            </details>
+          ) : null}
         </div>
 
         <div className="story-document__secondary-stack" aria-label={t('additional_artifact_details')}>
@@ -416,7 +452,9 @@ function StoryDocument({
               </span>
               <em>{result.business_rules.length > 0 ? t('rules', { p1: result.business_rules.length }) : t('notes')}</em>
             </summary>
-            {result.business_rules.length > 0 ? (
+            {source && result.business_rules.length > 0 ? (
+              <p className="story-document__import-text">{result.business_rules.join('\n')}</p>
+            ) : result.business_rules.length > 0 ? (
               <ul className="story-document__list">
                 {result.business_rules.map((rule) => (
                   <li key={rule}>{rule}</li>

@@ -15372,3 +15372,41 @@
   border-radius: var(--radius-sm);
   color: var(--forge-text-secondary);
 }
+.story-document .story-document__import-text,
+.history-preview .history-preview__import-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+
+.story-document__import-title {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.story-document__import-title input {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-2);
+  color: var(--forge-text-primary);
+  background: var(--forge-surface-2);
+  border: 1px solid var(--forge-text-disabled);
+  border-radius: var(--radius-sm);
+  font: inherit;
+}
+
+.story-document__import-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.story-document__import-metadata dt {
+  color: var(--forge-text-muted);
+}
+
+.story-document__import-metadata dd {
+  margin: 0;
+}

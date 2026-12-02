@@ -123,6 +123,7 @@
   "select_at_least_one_story_ready_to": "Selecione ao menos uma história pronta para estimar.",
   "remove_stories_that_are_already_in_active": "Remova histórias que já estão em Rodas ativas antes de criar uma nova sessão.",
   "could_not_create_a_planning_poker_session": "Não foi possível criar a Roda da Fogueira agora.",
+  "imported_story_selection_changed": "Uma história importada mudou ou já está em uma Roda. Revise a seleção atualizada.",
   "planning_poker_session_created": "Roda da Fogueira criada.",
   "this_session_has_no_invite_code_yet": "Esta Roda ainda não possui código de convite.",
   "invite_unavailable": "Convite indisponível",
