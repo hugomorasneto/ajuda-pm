@@ -63,6 +63,7 @@ function mapStoryRowToGeneratedResult(story) {
       },
     }),
     storedStatus: story.status ?? 'generated',
+    updatedAt: story.updated_at,
   }
 }
 
@@ -457,13 +458,13 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
       selectedStoryId,
       changes,
       userId,
-      { expectedUpdatedAt: imported ? result.updatedAt : null },
+      { expectedUpdatedAt: result.updatedAt },
     )
     setIsSavingEdits(false)
 
     if (!response.success || !response.data?.[0]) {
-      const conflict = imported && (response.success || response.error?.code === '40001')
-      setSaveMessage({ key: conflict ? 'import_story_edit_conflict' : 'version_save_failed', tone: 'error' })
+      const conflict = response.success || response.error?.code === '40001'
+      setSaveMessage({ key: conflict ? 'story_edit_conflict' : 'version_save_failed', tone: 'error' })
       return
     }
 
@@ -553,7 +554,7 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
         request_id: pendingGeneration.current.id,
       })
       pendingGeneration.current = null
-      setResult(generated)
+      setResult({ ...generated, updatedAt: persisted.updated_at })
       setEditDraft({
         title: generated.title,
         user_story: generated.user_story,
@@ -705,11 +706,13 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
       selectedStoryId,
       { project_id: projectId || null },
       userId,
+      { expectedUpdatedAt: result?.updatedAt },
     )
     setIsSavingEdits(false)
 
     if (!response.success || !response.data?.[0]) {
-      setSaveMessage({ key: 'project_assignment_failed', tone: 'error' })
+      const conflict = response.success || response.error?.code === '40001'
+      setSaveMessage({ key: conflict ? 'story_edit_conflict' : 'project_assignment_failed', tone: 'error' })
       return false
     }
 

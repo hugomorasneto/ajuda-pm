@@ -1,7 +1,7 @@
 {
   "workspace": "Bancada",
   "import_title_required": "Informe um título.",
-  "import_story_edit_conflict": "Esta história mudou em outra aba ou ganhou uma nova versão. Reabra a história antes de salvar.",
+  "story_edit_conflict": "Esta história mudou em outra aba ou ganhou uma nova versão. Reabra a história antes de salvar.",
   "artifact": "Artefato",
   "inspection": "Inspeção",
   "created": "Criada",

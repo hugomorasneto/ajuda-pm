@@ -1,3 +1,5 @@
+import { getAuthenticatedUser } from '../_shared/authenticated-user.ts'
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -99,7 +101,7 @@ function normalizeModelName(model: string): string {
   return trimmed.startsWith('models/') ? trimmed.replace(/^models\//, '') : trimmed
 }
 
-function parseModelList(value: string | null): string[] {
+function parseModelList(value: string | undefined): string[] {
   if (!value) return []
   return value
     .split(',')
@@ -107,29 +109,24 @@ function parseModelList(value: string | null): string[] {
     .filter(Boolean)
 }
 
-function decodeJwtPayload(token: string): Record<string, unknown> | null {
-  const parts = token.split('.')
-  if (parts.length < 2) return null
-
-  try {
-    const normalized = parts[1].replace(/-/g, '+').replace(/_/g, '/')
-    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=')
-    return JSON.parse(atob(padded))
-  } catch {
-    return null
+async function isProjectMember(req: Request, projectId: string): Promise<boolean> {
+  const url = Deno.env.get('SUPABASE_URL')!
+  const apiKey = Deno.env.get('SUPABASE_ANON_KEY')!
+  const response = await fetch(new URL('/rest/v1/rpc/is_project_member', url), {
+    method: 'POST',
+    headers: {
+      Authorization: req.headers.get('Authorization')!,
+      apikey: apiKey,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ p_project_id: projectId }),
+    signal: AbortSignal.timeout(5000),
+  })
+  if (!response.ok) {
+    await response.body?.cancel()
+    throw new Error('Não foi possível verificar o acesso ao projeto.')
   }
-}
-
-function isAuthenticatedRequest(req: Request): boolean {
-  const authorization = req.headers.get('Authorization') ?? req.headers.get('authorization')
-  if (!authorization?.startsWith('Bearer ')) return false
-
-  const token = authorization.slice('Bearer '.length).trim()
-  const payload = decodeJwtPayload(token)
-  const role = typeof payload?.role === 'string' ? payload.role : ''
-  const userId = typeof payload?.sub === 'string' ? payload.sub : ''
-
-  return role === 'authenticated' && Boolean(userId)
+  return (await response.json()) === true
 }
 
 function shouldTryNextModel(status: number, payload: unknown): boolean {
@@ -288,7 +285,7 @@ function normalizeOutput(rawPayload: unknown, modelUsed: string, analyzedStories
   }
 }
 
-Deno.serve(async (req) => {
+export async function handleProjectAnalysisRequest(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders })
   }
@@ -298,7 +295,11 @@ Deno.serve(async (req) => {
       return responseJson({ error: 'Método não permitido.' }, 405)
     }
 
-    if (!isAuthenticatedRequest(req)) {
+    const auth = await getAuthenticatedUser(req)
+    if (auth.status === 'unavailable') {
+      return responseJson({ error: 'A autenticação está temporariamente indisponível.' }, 503)
+    }
+    if (auth.status !== 'authenticated') {
       return responseJson({ error: 'Autenticação obrigatória para analisar projetos.' }, 401)
     }
 
@@ -321,6 +322,13 @@ Deno.serve(async (req) => {
         { error: 'Campos obrigatórios: project.name e ao menos uma história.' },
         400,
       )
+    }
+
+    if (typeof project.id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(project.id)) {
+      return responseJson({ error: 'Projeto inválido.' }, 400)
+    }
+    if (!(await isProjectMember(req, project.id))) {
+      return responseJson({ code: 'PROJECT_ACCESS', error: 'Você não tem acesso a este projeto.' }, 403)
     }
 
     const candidateModels = [
@@ -361,7 +369,7 @@ Deno.serve(async (req) => {
           ?.candidates?.[0]?.content?.parts
           ?.map((part: { text?: string }) => part?.text ?? '')
           .join('\n')
-          .trim()
+          .trim() ?? ''
         success = true
         break
       }
@@ -400,4 +408,8 @@ Deno.serve(async (req) => {
     const message = error instanceof Error ? error.message : 'Erro interno inesperado.'
     return responseJson({ error: message }, 500)
   }
-})
+}
+
+if (import.meta.main) {
+  Deno.serve(handleProjectAnalysisRequest)
+}

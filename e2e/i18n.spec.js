@@ -1026,6 +1026,44 @@ function showForgeTab(page, tab) {
   return control.isVisible().then((visible) => visible ? control.click() : undefined)
 }
 
+test('Bancada mantém a seleção manual depois de abrir um link de projeto', async ({ page, context }) => {
+  await mockWorkspace(context)
+  await page.goto('/tool?projectId=project-a&lang=pt-BR')
+
+  const selector = page.locator('.project-context-panel select')
+  await expect(selector).toHaveValue('project-a')
+  await selector.selectOption('project-b')
+  await expect(selector).toHaveValue('project-b')
+  await expect(page.locator('.project-context-panel__status')).toHaveText('Catalog')
+  await expect(page).toHaveURL(/projectId=project-a/)
+})
+
+test('Bancada preserva o rascunho quando a versão aberta mudou em outra aba', async ({ page, context }) => {
+  const updatedAt = '2026-06-23T14:10:00Z'
+  await mockStoryTraffic(context, [savedStory({ updated_at: updatedAt })])
+  const writes = []
+  await context.route(
+    url => url.origin === 'http://127.0.0.1:54321' && url.pathname === '/rest/v1/user_stories',
+    async route => {
+      if (route.request().method() !== 'PATCH') return route.fallback()
+      writes.push(new URL(route.request().url()).searchParams.get('updated_at'))
+      return route.fulfill({ json: [] })
+    },
+  )
+
+  await page.goto('/tool?storyId=story-2&lang=pt-BR')
+  await expect(page.locator('.story-document__highlight')).toHaveText(forgeFixture.user_story)
+  await page.locator('.story-document__primary-stack').getByRole('button', { name: 'Editar', exact: true }).first().click()
+  const draft = 'Como cliente, quero atualizar meus dados.'
+  const field = page.getByRole('textbox', { name: 'Editar user story' })
+  await field.fill(draft)
+  await page.getByRole('button', { name: 'Salvar ajustes' }).click()
+
+  await expect(page.getByText('Esta história mudou em outra aba ou ganhou uma nova versão. Reabra a história antes de salvar.')).toBeVisible()
+  await expect(field).toHaveValue(draft)
+  expect(writes).toEqual(['eq.' + updatedAt])
+})
+
 test('Bancada troca idioma durante geração, traduz erro e grava apenas a ação explícita', async ({ page, context }, testInfo) => {
   test.setTimeout(45_000)
   page.setDefaultTimeout(8000)
@@ -1907,7 +1945,7 @@ async function mockAdmin(context, {
   const pendingSave = holdFirstSave ? new Promise((resolve) => { releaseFirstSave = resolve }) : Promise.resolve()
   const endpoints = new Set([
     'profiles', 'tracking_events', 'leads', 'user_stories', 'learning_progress',
-    'admin_update_user_access', 'admin_get_story_generation_usage',
+    'admin_update_user_access_if_current', 'admin_get_story_generation_usage',
   ])
   let saveAttempts = 0
 
@@ -1963,7 +2001,7 @@ async function mockAdmin(context, {
         return rows([{ id: 'progress-a', user_id: managedProfile.id, guide_slug: adminGuideSlug, completed_at: adminFixtureDate }])
       case 'admin_get_story_generation_usage':
         return route.fulfill({ json: body.p_user_id === managedProfile.id ? 10 : 1 })
-      case 'admin_update_user_access':
+      case 'admin_update_user_access_if_current':
         saveAttempts += 1
         if (holdFirstSave && saveAttempts === 1) {
           await pendingSave
@@ -1972,9 +2010,12 @@ async function mockAdmin(context, {
           } })
         }
         if (body.p_user_id !== managedProfile.id) return route.fulfill({ status: 404 })
+        if (body.p_expected_updated_at !== managedProfile.updated_at) {
+          return route.fulfill({ status: 400, json: { code: '40001' } })
+        }
         managedProfile = {
           ...managedProfile, plan: body.p_plan, forge_limit_override: body.p_forge_limit_override,
-          access_notes: body.p_notes,
+          access_notes: body.p_notes, updated_at: new Date(Date.parse(adminFixtureDate) + saveAttempts * 1000).toISOString(),
         }
         return rows([managedProfile])
       default:
@@ -2093,7 +2134,7 @@ test('Administração mantém o rascunho de acesso e traduz validações sem gra
   await dialog.getByRole('button', { name: 'Salvar alterações' }).click()
   await expect(dialog.getByRole('alert')).toHaveText('Informe um limite inteiro entre 0 e 9.999.')
   await expect(dialog.getByRole('spinbutton', { name: 'Limite de forjas' })).toBeFocused()
-  const saves = () => traffic.filter(({ pathname }) => pathname.endsWith('/admin_update_user_access'))
+  const saves = () => traffic.filter(({ pathname }) => pathname.endsWith('/admin_update_user_access_if_current'))
   expect(saves()).toHaveLength(0)
 
   const beforeSwitch = traffic.length
@@ -2126,7 +2167,8 @@ test('Administração mantém o rascunho de acesso e traduz validações sem gra
   await dialog.getByRole('button', { name: 'Save changes' }).click()
   await expect(dialog.getByRole('status').filter({ hasText: 'Access updated successfully.' })).toBeVisible()
   expect(saves().map(({ body }) => body)).toEqual(Array(2).fill({
-    p_user_id: 'access-user', p_plan: 'premium', p_forge_limit_override: 25, p_notes: 'Cota ajustada para homologação',
+    p_user_id: 'access-user', p_expected_updated_at: adminFixtureDate,
+    p_plan: 'premium', p_forge_limit_override: 25, p_notes: 'Cota ajustada para homologação',
   }))
   await dialog.getByRole('combobox', { name: 'Language' }).scrollIntoViewIfNeeded()
   await evidence(page, testInfo, 'admin-acesso-en')
@@ -2163,7 +2205,7 @@ test('Administração redireciona a conta sem papel administrador antes de solic
   await page.goto('/admin?lang=pt-BR')
   await expect(page).toHaveURL('/')
   await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR')
-  expect(traffic.some(({ pathname }) => /tracking_events|admin_update_user_access|\/leads$/.test(pathname))).toBe(false)
+  expect(traffic.some(({ pathname }) => /tracking_events|admin_update_user_access_if_current|\/leads$/.test(pathname))).toBe(false)
 })
 
 test('Administração traduz falha de carregamento sem repetir a consulta', async ({ page, context }) => {

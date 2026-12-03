@@ -1,7 +1,7 @@
 {
   "workspace": "Workspace",
   "import_title_required": "Enter a title.",
-  "import_story_edit_conflict": "This story changed in another tab or has a new version. Reopen it before saving.",
+  "story_edit_conflict": "This story changed in another tab or has a new version. Reopen it before saving.",
   "artifact": "Artifact",
   "inspection": "Inspection",
   "created": "Created",
