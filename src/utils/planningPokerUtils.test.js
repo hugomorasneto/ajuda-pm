@@ -95,6 +95,11 @@ describe('planningPokerUtils', () => {
           status: 'estimated',
           user_story: { title: 'Filtro avançado' },
         },
+        {
+          status: 'skipped',
+          user_story: { title: 'Envio de lembrete' },
+          followup_question: 'Qual canal recebe o aviso?',
+        },
       ],
     })
 
@@ -102,6 +107,7 @@ describe('planningPokerUtils', () => {
     expect(markdown).toContain('**Timer:** 5 minutos')
     expect(markdown).toContain('**Participantes votantes:** 3')
     expect(markdown).toContain('- Filtro avançado · Estimada · Final: 5')
+    expect(markdown).toContain('- Envio de lembrete · Pulada\n  Pergunta para retomar: Qual canal recebe o aviso?')
   })
 
   it('gera mensagem para pedir liberação de acesso à Roda', () => {

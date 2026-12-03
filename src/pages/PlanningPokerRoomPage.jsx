@@ -5,6 +5,9 @@ import { formatNotice } from '../i18n/formatNotice'
 import Link from '../i18n/LocalizedLink'
 import { localizeHref } from '../i18n/routes'
 import { useAuth } from '../hooks/useAuth'
+import PlanningPokerDeck from '../components/workspace/PlanningPokerDeck'
+import PlanningPokerFollowup from '../components/workspace/PlanningPokerFollowup'
+import PlanningPokerPractice from '../components/workspace/PlanningPokerPractice'
 import PlanningPokerCase from '../components/workspace/PlanningPokerCase'
 import PlanningPokerSound from '../components/workspace/PlanningPokerSound'
 import { addProjectMemberByEmail, checkCanManageProject, getProjectById } from '../services/projectsService'
@@ -23,6 +26,9 @@ import {
 import { copyTextToClipboard } from '../utils/storyExport'
 import {
   castPlanningPokerVote,
+  changePlanningPractice,
+  deferPlanningQuestion,
+  readOwnPlanningCard,
   completePlanningPokerSession,
   extendPlanningPokerRound,
   getPlanningPokerSession,
@@ -309,6 +315,7 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
     () => revealedVotes.filter((vote) => vote.round_id === currentRound?.id),
     [currentRound?.id, revealedVotes],
   )
+  const selectedLabel = selectedVote === '?' ? t('room_unsure') : selectedVote === 'Abster-se' ? t('abstain') : selectedVote
   const voteSummary = useMemo(() => buildVoteSummary(currentRoundVotes), [currentRoundVotes])
   const voteDistribution = useMemo(() => {
     const counts = new Map()
@@ -429,6 +436,9 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
     ? t('voters', { p1: votedCount, p2: eligibleVoters.length })
     : t('no_voters')
   const roomClosed = session?.status === 'completed' || session?.status === 'canceled'
+  const practicing = !roomClosed && ['voting', 'revealed'].includes(session?.warmup_phase)
+  const canOfferPractice = canFacilitate && !roomClosed && !session.warmup_phase && rounds.length === 0
+    && sessionStories.length > 0 && sessionStories.every(story => story.status === 'pending')
   const storyLocked = ['estimated', 'skipped'].includes(currentStory?.status)
   const voteVisibilityLabel = shouldShowResult
     ? roomClosed
@@ -438,9 +448,11 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
       ? t('votes_hidden')
       : t('no_active_round')
   const resolvedStoriesCount = storyStatusCounts.estimated + storyStatusCounts.skipped
+  const followups = useMemo(() => sessionStories.filter(story => story.followup_question), [sessionStories])
+  const hasFollowups = followups.length > 0
   const roomProgressLabel =
     sessionStories.length > 0
-      ? t('stories_completed', { p1: resolvedStoriesCount, p2: sessionStories.length })
+      ? t(hasFollowups ? 'stories_reviewed' : 'stories_completed', { p1: resolvedStoriesCount, p2: sessionStories.length })
       : t('no_stories')
   const roomProgressPercent =
     sessionStories.length > 0 ? Math.round((resolvedStoriesCount / sessionStories.length) * 100) : 0
@@ -579,6 +591,9 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
       : t('voting_progress_updates_during_the_round')
   const requiresFullVotingBeforeReveal = Boolean(session?.reveal_votes_after_all)
   const hasPendingVotes = eligibleVoters.length > 0 && votedCount < eligibleVoters.length
+  const participationLabel = votedCount > 0 && !hasPendingVotes
+    ? t('turn_all')
+    : t(votedCount === 1 ? 'turn_one' : 'turn_progress', { p1: votedCount, p2: eligibleVoters.length })
   const canRevealRound = Boolean(
     canFacilitate &&
       currentRound?.status === 'voting' &&
@@ -652,7 +667,7 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
       return {
         tone: 'completed',
         title: t('session_completed_automatically'),
-        description: t('all_stories_were_resolved_and_the_history'),
+        description: t(hasFollowups ? 'followup_summary' : 'all_stories_were_resolved_and_the_history'),
       }
     }
 
@@ -669,7 +684,7 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
       title: t('all_stories_are_resolved'),
       description: t('end_the_session_to_close_voting_and'),
     }
-  }, [t, allStoriesResolved, roomClosed, session])
+  }, [t, allStoriesResolved, hasFollowups, roomClosed, session])
   const revealActionHint =
     currentRound?.status === 'voting'
       ? votingExpired
@@ -771,7 +786,7 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
       return {
         tone: 'closed',
         label: t('planning_poker_completed'),
-        description: allStoriesResolved
+        description: allStoriesResolved && !hasFollowups
           ? t('all_stories_were_completed_and_saved_in')
           : t('the_session_ended_and_remains_available_to'),
       }
@@ -826,7 +841,7 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
         ? t('start_the_round_to_open_voting_for')
         : t('the_facilitator_starts_the_round_when_the'),
     }
-  }, [t, allStoriesResolved, canFacilitate, currentRound?.status, currentStory?.status, session?.status, votingExpired])
+  }, [t, allStoriesResolved, hasFollowups, canFacilitate, currentRound?.status, currentStory?.status, session?.status, votingExpired])
   const facilitatorPanel = useMemo(() => {
     if (roomClosed) {
       return {
@@ -980,7 +995,7 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
   ])
   const roomGuidance = useMemo(() => {
     if (session?.status === 'completed') {
-      return allStoriesResolved
+      return allStoriesResolved && !hasFollowups
         ? t('all_stories_were_completed_and_the_session')
         : t('session_completed_its_history_is_available_to')
     }
@@ -1027,6 +1042,7 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
     canVote,
     currentRound?.status,
     eligibleVoters.length,
+    hasFollowups,
     hasUserVoted,
     session?.allow_revote,
     session?.reveal_votes_after_all,
@@ -1098,16 +1114,20 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
     const revealedRoundIds = nextRounds
       .filter((round) => ['revealed', 'closed'].includes(round.status))
       .map((round) => round.id)
-    const votesResponses = await Promise.all(
-      revealedRoundIds.map((roundId) => listPlanningPokerVotes({ roundId, userId })),
-    )
+    const nextActiveRound = nextRounds.find(round => round.status === 'voting')
+    const practicingNow = nextSession.warmup_phase === 'voting'
+    const [privateCard, votesResponses] = await Promise.all([
+      readOwnPlanningCard({ sessionId, userId, activeRound: nextActiveRound, practicing: practicingNow }),
+      Promise.all(revealedRoundIds.map(roundId => listPlanningPokerVotes({ roundId, userId }))),
+    ])
 
     if (request !== latestLoadRef.current) return
-    if (votesResponses.some((response) => !response.success)) {
+    if (!privateCard.success || votesResponses.some((response) => !response.success)) {
       setRoomLoadFailed(true)
       setIsLoading(false)
       return
     }
+    setOwnVote(privateCard.data ? { roundId: practicingNow ? sessionId : nextActiveRound?.id, userId, value: privateCard.data } : null)
     setSession(nextSession)
     setProject(projectResponse.success ? projectResponse.data : null)
     setSessionStories(storiesResponse.success ? storiesResponse.data ?? [] : [])
@@ -1390,11 +1410,10 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
     }
 
     const roundId = currentRound.id
-    const vote = await runAction(
+    await runAction(
       () => castPlanningPokerVote({ roundId, voteValue: value, voteKind, userId }),
       voteKind === 'abstain' ? 'abstention_recorded_it_stays_hidden_until_the' : 'vote_recorded_it_stays_hidden_until_the',
     )
-    if (vote) setOwnVote({ roundId, userId, value })
   }
 
   async function handleRevealRound() {
@@ -1558,7 +1577,7 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
       {message ? <p className="projects-page__message" role="status">{formatNotice(t, message)}</p> : null}
       {!session && isLoading ? <p className="projects-page__state">{t('loading_room')}</p> : null}
 
-      {session ? (
+      {session && !practicing ? (
         <section
           className={`panel planning-poker-room__command-bar planning-poker-room__command-bar--${roomStage.tone}`}
           aria-label={t('planning_poker_operational_status')}
@@ -1644,6 +1663,14 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
               {t('back_to_planning_poker')}
             </Link>
           </div>
+          {hasFollowups && (
+            <div className="planning-poker-room__followup">
+              <h3>{t('followup_heading')}</h3>
+              <ul>{followups.map(story => (
+                <li key={story.id}><strong>{story.user_story?.title}</strong> · {story.followup_question}</li>
+              ))}</ul>
+            </div>
+          )}
         </section>
       ) : null}
 
@@ -1657,7 +1684,12 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
         <PlanningPokerCase story={currentStory?.user_story} presentation />
       </dialog>
 
-      <div className="planning-poker-room__layout">
+      {practicing ? (
+        <PlanningPokerPractice session={session} facilitator={canFacilitate} participant={currentParticipant}
+          values={scoringValues} selected={ownVote?.roundId === sessionId && ownVote.userId === userId ? ownVote.value : null}
+          now={nowTick} busy={isActing} t={t}
+          onAction={(action, card) => runAction(() => changePlanningPractice(sessionId, action, card))} />
+      ) : <div className="planning-poker-room__layout">
         <section className="panel planning-poker-room__table" aria-label={t('voting_table')}>
           <div className="planning-poker-room__story-focus">
             <div className="planning-poker-room__story-focus-head">
@@ -1667,6 +1699,42 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
               </div>
               <span>{currentStoryPositionLabel}</span>
             </div>
+            {shouldShowFacilitatorActions && !activeRound && currentRound?.status !== 'revealed' && (
+              <div className="planning-poker-room__case-actions">
+                <button type="button" className="btn btn-primary btn-small" onClick={handleStartRound} disabled={!canStartRound}>
+                  {t(currentRound ? 'room_vote_again' : 'room_open_vote')}
+                </button>
+                {canOfferPractice && <button type="button" className="btn btn-secondary btn-small" disabled={isActing}
+                  onClick={() => runAction(() => changePlanningPractice(sessionId, 'start'))}>{t('practice_start')}</button>}
+              </div>
+            )}
+            {shouldShowVotingDeck && (
+              <div className="planning-poker-room__turn">
+                {canFacilitate && <div className="planning-poker-room__case-actions">
+                  <strong role="status">{participationLabel}</strong>
+                  <button type="button" className={`btn ${hasPendingVotes && !votingExpired ? 'btn-secondary' : 'btn-primary'} btn-small`}
+                    disabled={!canRevealRound} onClick={handleRevealRound}>{t('room_reveal_votes')}</button>
+                </div>}
+                <div className="planning-poker-room__cards-headline">
+                  <strong role="status">{currentParticipant?.role === 'observer' ? t('you_re_an_observer')
+                    : selectedLabel ? t('turn_selected', { p1: selectedLabel }) : t(votingExpired ? 'timed_out' : 'room_choose_card')}</strong>
+                  <span>{voteVisibilityLabel}</span>
+                </div>
+                <div className="planning-poker-room__case-actions">
+                  {selectedLabel && canCastVote && <button type="button" className="btn btn-ghost btn-small"
+                    onClick={() => document.querySelector('#planning-deck [aria-pressed="true"]')?.focus()}>{t('turn_change')}</button>}
+                </div>
+                {currentParticipant?.role !== 'observer' && <PlanningPokerDeck values={scoringValues} selected={selectedVote}
+                  disabled={!canCastVote || isActing} onVote={handleVote} allowAbstention={session.allow_abstention} t={t} />}
+              </div>
+            )}
+            {!canFacilitate && !roomClosed && !currentRound && !storyLocked && (
+              <p role="status">{t('waiting_for_the_facilitator_to_start_the')}</p>
+            )}
+            {currentRound?.status === 'revealed' && !roomClosed && !storyLocked && (
+              <a className="btn btn-primary btn-small" href="#planning-result">{t('follow_discussion')}</a>
+            )}
+            {currentStory?.followup_question && <p>{t('followup_saved', { p1: currentStory.followup_question })}</p>}
             {currentStory?.user_story ? (
               <div className="planning-poker-room__case-actions">
                 <a className="btn btn-ghost btn-small" href="#planning-case-details">{t('case_details')}</a>
@@ -1720,22 +1788,6 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
               {shouldShowFacilitatorActions ? (
                 <>
                   <div className="planning-poker-room__facilitator-actions">
-                    {!activeRound && currentRound?.status !== 'revealed' ? <button
-                      type="button"
-                      className="btn btn-primary btn-small"
-                      onClick={handleStartRound}
-                      disabled={!canStartRound}
-                    >
-                      {currentRound ? t('room_vote_again') : t('room_open_vote')}
-                    </button> : null}
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-small"
-                      onClick={handleRevealRound}
-                      disabled={!canRevealRound}
-                    >
-                      {t('room_reveal_votes')}
-                    </button>
                     {currentRound?.status === 'voting' && currentRound.ends_at ? (
                       <button type="button" className="btn btn-secondary btn-small" onClick={handleExtendRound} disabled={votingExpired || isActing}>
                         {t('room_extend_time')}
@@ -1775,42 +1827,7 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
             </div>
           ) : null}
 
-          {shouldShowVotingDeck ? (
-            <>
-              <div className="planning-poker-room__cards-headline">
-                <div>
-                <h3>{t('room_choose_card')}</h3>
-                </div>
-                <span>{voteVisibilityLabel}</span>
-              </div>
-
-              <div key={currentRound.id} className="planning-poker-room__cards" aria-label={t('estimation_cards')}>
-                {scoringValues.map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    className={`planning-poker-room__card${value === '?' ? ' planning-poker-room__card--muted' : ''}`}
-                    aria-pressed={selectedVote === value}
-                    onClick={() => handleVote(value)}
-                    disabled={!canCastVote || isActing}
-                  >
-                    {value === '?' ? t('room_unsure') : value}
-                  </button>
-                ))}
-                {session?.allow_abstention ? (
-                  <button
-                    type="button"
-                    className="planning-poker-room__card planning-poker-room__card--muted"
-                    aria-pressed={selectedVote === 'Abster-se'}
-                    onClick={() => handleVote('Abster-se', 'abstain')}
-                    disabled={!canCastVote || isActing}
-                  >
-                    {t('abstain')}
-                  </button>
-                ) : null}
-              </div>
-            </>
-          ) : (
+          {!shouldShowVotingDeck && !shouldShowResult && (
             <div className="planning-poker-room__deck-state" aria-label={t('round_card_status')}>
               <div>
                 <p className="projects-page__eyebrow">{t('team_cards')}</p>
@@ -1826,7 +1843,7 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
           )}
 
           {shouldShowResult && visibleSummary ? (
-            <section className="planning-poker-room__result" aria-label={t('round_result')}>
+            <section id="planning-result" tabIndex={-1} className="planning-poker-room__result" aria-label={t('round_result')}>
               {voteDistribution.length > 0 ? (
                 <div key={currentRound?.id} className={`planning-poker-room__distribution${currentRound?.status === 'revealed' ? ' planning-poker-room__distribution--reveal' : ''}`}>
                   <h3>{t('room_vote_distribution')}</h3>
@@ -1842,6 +1859,10 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
                 </div>
               ) : null}
 
+              {currentRound?.status === 'revealed' && !storyLocked && !roomClosed && visibleSummary.unknownCount > 0 && (
+                <PlanningPokerFollowup key={currentRound.id} facilitator={canFacilitate && !isBrowsingAnotherStory} busy={isActing} t={t}
+                  onDefer={question => runAction(() => deferPlanningQuestion(currentRound.id, question), 'followup_recorded')} />
+              )}
               {guideDiscussion ? (
                 <div className="planning-poker-room__discussion">
                   <p>{t('room_discussion_extremes', { p1: lowEstimate, p2: highEstimate })}</p>
@@ -1954,7 +1975,7 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
                 </div>
               </details>
 
-              {session?.status === 'completed' && allStoriesResolved ? (
+              {session?.status === 'completed' && allStoriesResolved && !hasFollowups ? (
                 <p className="planning-poker-room__result-note">
                   {t('all_stories_in_this_session_were_completed')}
                 </p>
@@ -2304,7 +2325,7 @@ function PlanningPokerRoom({ projectId, sessionId, user }) {
             </div>
           ) : null}
         </aside>
-      </div>
+      </div>}
     </div>
   )
 }

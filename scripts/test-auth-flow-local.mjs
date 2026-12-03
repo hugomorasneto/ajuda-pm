@@ -13,6 +13,7 @@ import { buildAuthEmailConfig, authEmailTypes } from './auth-email-templates.mjs
 import { assertAuthEmail, testAuthEmailCases } from './test-auth-email-cases.mjs'
 import { prepareInviteTls, testPlanningInviteFlow } from './test-planning-invite-cases.mjs'
 import { testLinearStoryImport } from './test-linear-story-import-cases.mjs'
+import { testPlanningParticipation } from './test-planning-participation.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const prefix = `prodforge-auth-${process.pid}`
@@ -23,6 +24,8 @@ const password = 'local-fictional-password'
 const production = process.argv.includes('--production')
 const planningInvites = process.argv.includes('--planning-invites')
 const linearImport = process.argv.includes('--linear-import')
+const planningParticipation = process.argv.includes('--planning-participation')
+const usesProjectSchema = planningInvites || linearImport || planningParticipation
 const smtpTls = process.argv.includes('--smtp-tls')
 const release = JSON.parse(readFileSync(resolve(root, production ? 'src/content/legalRelease.production.json' : 'src/content/legalRelease.json'), 'utf8'))
 const output = resolve(tmpdir(), prefix)
@@ -94,13 +97,13 @@ try {
     sql(readFileSync(resolve(root, file), 'utf8'))
   }
   if (production) sql(readFileSync(resolve(root, 'supabase/migrations/20261118022243_publish_legal_release.sql'), 'utf8'))
-  if (planningInvites || linearImport) {
+  if (usesProjectSchema) {
     for (const file of ['learning-progress.sql', 'analytics-admin.sql', 'admin-readonly.sql', 'admin-user-access.sql', 'projects-foundation.sql', 'teams-foundation.sql', 'project-story-history-collaboration.sql', 'planning-poker-foundation.sql', 'planning-poker-timer-hardening.sql', 'planning-poker-vote-visibility-hardening.sql']) {
       sql(readFileSync(resolve(root, 'supabase', file), 'utf8'))
     }
     sql('grant usage on schema public to service_role; grant all on all tables in schema public to service_role;')
   }
-  if (planningInvites || linearImport) {
+  if (usesProjectSchema) {
     for (const file of [
       'project-kanban.sql',
       'project-ai-diagnostics.sql',
@@ -108,6 +111,7 @@ try {
       'migrations/20261202142419_linear_story_import.sql',
       'migrations/20261203054707_planning_poker_story_presentation.sql',
       'migrations/20261203060653_planning_poker_extend_round.sql',
+      'migrations/20261203072744_planning_poker_warmup_questions.sql',
     ]) {
       try {
         sql(readFileSync(resolve(root, 'supabase', file), 'utf8'))
@@ -164,7 +168,8 @@ try {
   const serviceJwt = claims + '.' + createHmac('sha256', secret).update(claims).digest('base64url')
   if (planningInvites) await testPlanningInviteFlow({ root, output, run, docker, sql, ready, endpoint, serviceJwt, browser, site, mailUrl, release, setEdgeUrl: value => { edgeUrl = value } })
   if (linearImport) await testLinearStoryImport({ browser, output, serviceJwt, site, sql })
-  const viewports = planningInvites || linearImport || process.argv.includes('--emails-only') ? [] : [['desktop', { viewport: { width: 1440, height: 900 } }], ['celular', { ...devices['Pixel 7'], viewport: { width: 320, height: 740 } }]]
+  if (planningParticipation) await testPlanningParticipation({ browser, output, serviceJwt, site, sql, release })
+  const viewports = usesProjectSchema || process.argv.includes('--emails-only') ? [] : [['desktop', { viewport: { width: 1440, height: 900 } }], ['celular', { ...devices['Pixel 7'], viewport: { width: 320, height: 740 } }]]
   for (const [device, options] of viewports) {
     for (const language of ['pt-BR', 'en']) {
       const context = await browser.newContext(options)
@@ -256,7 +261,7 @@ try {
       console.log(`PASS ${device} ${language}: real signup, SMTP resend/confirmation, receipt, refresh, keyboard acceptance, sign-out/sign-in and original destination`)
     }
   }
-  if (!planningInvites && !linearImport) await testAuthEmailCases('http://127.0.0.1:54321', mailUrl, site, serviceJwt, release)
+  if (!usesProjectSchema) await testAuthEmailCases('http://127.0.0.1:54321', mailUrl, site, serviceJwt, release)
   if (smtpTls) {
     const status = await (await fetch(mailUrl + '/auth-status')).json()
     assert.ok(status.messages > 0)

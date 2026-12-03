@@ -15449,6 +15449,32 @@
   gap: var(--space-2);
 }
 
+.planning-poker-room__turn,
+.planning-poker-room__followup form {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.planning-poker-room__turn .planning-poker-room__case-actions {
+  align-items: center;
+  justify-content: space-between;
+}
+
+.planning-poker-room__followup {
+  padding-inline-start: var(--space-3);
+  border-inline-start: 3px solid currentColor;
+  overflow-wrap: anywhere;
+}
+
+.planning-poker-room__final-summary > .planning-poker-room__followup {
+  grid-column: 1 / -1;
+}
+
+.planning-poker-room__followup summary {
+  cursor: pointer;
+  padding-block: var(--space-2);
+}
+
 .planning-poker-room__case-details {
   scroll-margin-top: 12rem;
 }
