@@ -15410,3 +15410,230 @@
 .story-document__import-metadata dd {
   margin: 0;
 }
+
+/* Keep the case and the current decision ahead of the session history. */
+.planning-poker-room__layout {
+  grid-template-areas: "stories table guild";
+}
+
+.planning-poker-room__table { grid-area: table; }
+.planning-poker-room__stories { grid-area: stories; }
+.planning-poker-room__guild { grid-area: guild; }
+
+.planning-poker-room .planning-poker-room__hero h1 {
+  font-size: clamp(1.25rem, 2vw, 1.5rem);
+}
+
+@media (min-width: 861px) {
+  .planning-poker-room .planning-poker-room__command-bar {
+    grid-template-columns: minmax(0, 0.65fr) minmax(0, 1.35fr);
+    padding: var(--space-3);
+  }
+
+  .planning-poker-room__command-metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .planning-poker-room__command-copy p:last-child {
+    margin-bottom: 0;
+  }
+
+  .planning-poker-room__story-focus h2 {
+    font-size: clamp(1.375rem, 2vw, 1.75rem);
+  }
+}
+
+.planning-poker-room__case-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.planning-poker-room__case-details {
+  scroll-margin-top: 12rem;
+}
+
+.planning-poker-case {
+  color: var(--forge-text-secondary);
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+
+.planning-poker-case section + section,
+.planning-poker-case details {
+  margin-top: var(--space-4);
+}
+
+.planning-poker-case :is(h3, h4) {
+  color: var(--forge-text-primary);
+  margin-block: 0 var(--space-1);
+}
+
+.planning-poker-case p {
+  margin-block: 0 var(--space-2);
+  white-space: pre-line;
+}
+
+.planning-poker-case :is(pre, table) {
+  display: block;
+  max-width: 100%;
+  overflow: auto;
+}
+
+.planning-poker-room__presentation {
+  width: min(68rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: clamp(1rem, 4vw, 3rem);
+  border: 1px solid var(--forge-border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--forge-surface-inset);
+  color: var(--forge-text-primary);
+}
+
+.planning-poker-room__presentation::backdrop {
+  background: #080b10;
+}
+
+.planning-poker-room__presentation-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  flex-wrap: wrap-reverse;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.planning-poker-room__presentation-head h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: clamp(1.6rem, 4vw, 2.75rem);
+}
+
+.planning-poker-case--presentation {
+  max-width: 72ch;
+  font-size: clamp(1rem, 2.2vw, 1.25rem);
+}
+
+.planning-poker-room__card[aria-pressed="true"] {
+  outline: 2px solid var(--forge-ember);
+  outline-offset: -4px;
+  background: var(--forge-ember-soft, #50351c);
+  opacity: 1;
+}
+
+.planning-poker-room__card[aria-pressed="true"]::after {
+  content: "✓" / "";
+  display: block;
+  font-size: 0.8em;
+  line-height: 1;
+}
+
+.planning-poker-room__card:focus-visible {
+  outline: 2px solid var(--forge-focus-ring, #8fbbff);
+  outline-offset: 2px;
+}
+
+.planning-poker-room__connection {
+  margin: 0;
+  font-size: var(--text-small);
+}
+
+.planning-poker-room__distribution ul {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+}
+
+.planning-poker-room__distribution li {
+  display: grid;
+  grid-template-columns: minmax(4.5rem, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block: var(--space-1);
+}
+
+.planning-poker-room__distribution meter {
+  width: 100%;
+  accent-color: var(--forge-ember);
+}
+
+@media (max-width: 1180px) {
+  .planning-poker-room__layout {
+    grid-template-areas: "stories table" "guild guild";
+  }
+}
+
+@media (max-width: 860px) {
+  .planning-poker-room__layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "table" "stories" "guild";
+  }
+
+  .planning-poker-room .planning-poker-room__hero,
+  .planning-poker-room .planning-poker-room__table {
+    padding: var(--space-3);
+  }
+
+  .planning-poker-room .planning-poker-room__hero h1 {
+    font-size: 1.25rem;
+    line-height: 1.15;
+  }
+
+  .planning-poker-room .planning-poker-room__hero-actions {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  .planning-poker-room .planning-poker-room__command-bar,
+  .planning-poker-room__facilitator-copy,
+  .planning-poker-room__hero .projects-page__eyebrow {
+    display: none;
+  }
+
+  .planning-poker-room .planning-poker-room__invite-box {
+    display: block;
+  }
+
+  .planning-poker-room .planning-poker-room__story-focus-head,
+  .planning-poker-room .planning-poker-room__cards-headline {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .planning-poker-room__cards-headline > span {
+    padding: var(--space-1) var(--space-2);
+  }
+
+  .planning-poker-room .planning-poker-room__round-status {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: var(--space-2);
+  }
+
+  .planning-poker-room .planning-poker-room__round-status > span {
+    min-width: 0;
+    padding: var(--space-1);
+  }
+
+  .planning-poker-room .planning-poker-room__cards {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .planning-poker-room .planning-poker-room__card {
+    min-height: 52px;
+    padding: var(--space-1);
+    overflow-wrap: anywhere;
+  }
+
+  .planning-poker-room .planning-poker-room__card--muted {
+    grid-column: span 2;
+  }
+
+  .planning-poker-room__case-details {
+    scroll-margin-top: 13rem;
+  }
+}

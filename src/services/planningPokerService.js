@@ -1,9 +1,11 @@
 import { supabase } from '../lib/supabaseClient'
 
 const sessionColumns =
-  'id, project_id, team_id, facilitator_id, name, status, scoring_scale, scoring_values, vote_time_limit_seconds, allow_revote, reveal_votes_after_all, allow_abstention, allow_observers, invite_code, started_at, completed_at, canceled_at, created_at, updated_at'
-const sessionStoryColumns =
-  'id, session_id, user_story_id, position, status, final_estimate, final_estimate_numeric, estimated_by, estimated_at, created_at, updated_at, user_story:user_stories(id, title, input_context, user_story, acceptance_criteria, estimation_status, created_at, story_group_id, import_provider:import_source->>provider)'
+  'id, project_id, team_id, facilitator_id, presented_story_id, name, status, scoring_scale, scoring_values, vote_time_limit_seconds, allow_revote, reveal_votes_after_all, allow_abstention, allow_observers, invite_code, started_at, completed_at, canceled_at, created_at, updated_at'
+const sessionStoryFields = 'id, session_id, user_story_id, position, status, final_estimate, final_estimate_numeric, estimated_by, estimated_at, created_at, updated_at'
+const storySummaryFields = 'id, title, input_context, user_story, acceptance_criteria, estimation_status, created_at, story_group_id, import_provider:import_source->>provider'
+const sessionStorySummaryColumns = `${sessionStoryFields}, user_story:user_stories(${storySummaryFields})`
+const sessionStoryColumns = `${sessionStoryFields}, user_story:user_stories(${storySummaryFields}, input_requirements, objective, business_rules, import_description:import_source->>description)`
 const participantColumns =
   'id, session_id, user_id, display_name, role, status, joined_at, last_seen_at, created_at, updated_at'
 const roundColumns =
@@ -202,7 +204,7 @@ export async function listPlanningPokerSessionStorySummaries({ sessionIds, userI
 
     const { data, error } = await supabase
       .from('planning_poker_session_stories')
-      .select(sessionStoryColumns)
+      .select(sessionStorySummaryColumns)
       .in('session_id', safeSessionIds)
       .order('position', { ascending: true })
 
@@ -379,6 +381,16 @@ export async function joinPlanningPokerSession({
   }
 }
 
+export async function presentPlanningPokerStory({ sessionStoryId, userId }) {
+  const userError = requireUser(userId, null)
+  if (userError) return userError
+
+  const { data, error } = await supabase.rpc('present_planning_poker_story', {
+    p_session_story_id: sessionStoryId,
+  })
+  return { success: !error, error, data }
+}
+
 export async function startPlanningPokerRound({ sessionStoryId, voteTimeLimitSeconds = null, userId }) {
   try {
     const userError = requireUser(userId, null)
@@ -527,7 +539,7 @@ export async function completePlanningPokerSession({ sessionId, userId }) {
   }
 }
 
-export function subscribeToPlanningPokerSession({ sessionId, onChange }) {
+export function subscribeToPlanningPokerSession({ sessionId, onChange, onStatus }) {
   if (!sessionId || typeof onChange !== 'function') return null
 
   const channel = supabase
@@ -562,7 +574,12 @@ export function subscribeToPlanningPokerSession({ sessionId, onChange }) {
       { event: '*', schema: 'public', table: 'planning_poker_results', filter: `session_id=eq.${sessionId}` },
       onChange,
     )
-    .subscribe()
+    .on('system', {}, ({ extension, status }) => {
+      if (extension === 'postgres_changes') onStatus?.(status === 'ok')
+    })
+    .subscribe((status) => {
+      if (status !== 'SUBSCRIBED') onStatus?.(false)
+    })
 
   return channel
 }
