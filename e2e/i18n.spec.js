@@ -1043,10 +1043,9 @@ test('Bancada preserva o rascunho quando a versão aberta mudou em outra aba', a
   await mockStoryTraffic(context, [savedStory({ updated_at: updatedAt })])
   const writes = []
   await context.route(
-    url => url.origin === 'http://127.0.0.1:54321' && url.pathname === '/rest/v1/user_stories',
+    'http://127.0.0.1:54321/rest/v1/rpc/update_user_story_if_current',
     async route => {
-      if (route.request().method() !== 'PATCH') return route.fallback()
-      writes.push(new URL(route.request().url()).searchParams.get('updated_at'))
+      writes.push(route.request().postDataJSON())
       return route.fulfill({ json: [] })
     },
   )
@@ -1061,7 +1060,19 @@ test('Bancada preserva o rascunho quando a versão aberta mudou em outra aba', a
 
   await expect(page.getByText('Esta história mudou em outra aba ou ganhou uma nova versão. Reabra a história antes de salvar.')).toBeVisible()
   await expect(field).toHaveValue(draft)
-  expect(writes).toEqual(['eq.' + updatedAt])
+  expect(writes).toEqual([{
+    p_story_id: 'story-2',
+    p_changes: {
+      title: forgeFixture.title,
+      user_story: draft,
+      acceptance_criteria: forgeFixture.acceptance_criteria.join('\n'),
+    },
+    p_expected: {
+      title: forgeFixture.title,
+      user_story: forgeFixture.user_story,
+      acceptance_criteria: forgeFixture.acceptance_criteria.join('\n'),
+    },
+  }])
 })
 
 test('Bancada troca idioma durante geração, traduz erro e grava apenas a ação explícita', async ({ page, context }, testInfo) => {

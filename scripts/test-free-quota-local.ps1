@@ -77,7 +77,8 @@ for each row execute function public.quota_test_reject_save();
 
   $accessMigration = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $repoRoot 'supabase/migrations/20261203124354_guard_admin_access_revisions.sql')
   $accessTests = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $repoRoot 'supabase/tests/admin-access-revisions.sql')
-  @($accessMigration, $accessTests) -join "`n" |
+  $storyEditMigration = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $repoRoot 'supabase/migrations/20261203124959_guard_story_edits.sql')
+  @($accessMigration, $storyEditMigration, $accessTests) -join "`n" |
     & docker exec -i $database psql -X -q -U postgres -v ON_ERROR_STOP=1
   if ($LASTEXITCODE -ne 0) { throw 'Admin access regression tests failed' }
 

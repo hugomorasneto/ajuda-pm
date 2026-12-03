@@ -62,3 +62,42 @@ end $$;
 update public.profiles set forge_limit_override = null
 where id = 'aa000000-0000-0000-0000-000000000001';
 select 'admin access conflict, authorization and audit passed';
+
+select id as story_id from public.user_stories
+where user_id = 'aa000000-0000-0000-0000-000000000001'
+order by id limit 1 \gset
+select set_config('test.story_id', :'story_id', false);
+-- An unrelated status change does not alter the editable fields.
+update public.user_stories set status = 'approved' where id = :'story_id';
+
+set role authenticated;
+select set_config('request.jwt.claims', '{"sub":"aa000000-0000-0000-0000-000000000001","role":"authenticated"}', false);
+do $$
+begin
+  if not exists (
+    select 1 from public.update_user_story_if_current(
+      current_setting('test.story_id')::uuid, '{"title":"Revised story"}', '{"title":"História existente"}'
+    )
+    where status = 'approved'
+  ) or exists (
+    select 1 from public.update_user_story_if_current(
+      current_setting('test.story_id')::uuid, '{"title":"Stale story"}', '{"title":"História existente"}'
+    )
+  ) then
+    raise exception 'Current and stale story writes did not behave as expected';
+  end if;
+end $$;
+
+select set_config('request.jwt.claims', '{"sub":"aa000000-0000-0000-0000-000000000002","role":"authenticated"}', false);
+do $$
+begin
+  if exists (
+    select 1 from public.update_user_story_if_current(
+      current_setting('test.story_id')::uuid, '{"title":"Other account"}', '{"title":"Revised story"}'
+    )
+  ) then
+    raise exception 'A different account edited the story';
+  end if;
+end $$;
+reset role;
+select 'story conflict, unrelated status and account isolation passed';

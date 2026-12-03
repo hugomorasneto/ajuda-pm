@@ -44,6 +44,14 @@ export function parseTextList(value) {
     .filter(Boolean)
 }
 
+function getStoryEditSnapshot(story) {
+  return {
+    title: story.title ?? null,
+    user_story: story.user_story ?? null,
+    acceptance_criteria: story.acceptance_criteria ?? null,
+  }
+}
+
 function mapStoryRowToGeneratedResult(story) {
   if (story.import_source) return mapImportedStory(story)
   return {
@@ -63,7 +71,7 @@ function mapStoryRowToGeneratedResult(story) {
       },
     }),
     storedStatus: story.status ?? 'generated',
-    updatedAt: story.updated_at,
+    editSnapshot: getStoryEditSnapshot(story),
   }
 }
 
@@ -458,7 +466,9 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
       selectedStoryId,
       changes,
       userId,
-      { expectedUpdatedAt: result.updatedAt },
+      imported
+        ? { expectedUpdatedAt: result.updatedAt }
+        : { expectedFields: result.editSnapshot },
     )
     setIsSavingEdits(false)
 
@@ -554,7 +564,7 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
         request_id: pendingGeneration.current.id,
       })
       pendingGeneration.current = null
-      setResult({ ...generated, updatedAt: persisted.updated_at })
+      setResult({ ...generated, editSnapshot: getStoryEditSnapshot(persisted) })
       setEditDraft({
         title: generated.title,
         user_story: generated.user_story,
@@ -699,14 +709,14 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
   }
 
   async function handleAssignSelectedStoryToProject(projectId) {
-    if (!userId || !selectedStoryId) return false
+    if (!userId || !selectedStoryId || !result) return false
 
     setIsSavingEdits(true)
     const response = await updateUserStory(
       selectedStoryId,
       { project_id: projectId || null },
       userId,
-      { expectedUpdatedAt: result?.updatedAt },
+      { expectedFields: { project_id: selectedStoryProjectId ?? null } },
     )
     setIsSavingEdits(false)
 
