@@ -120,8 +120,9 @@ export function getPlanningSessionProgress(stories = [], t = defaultPlanningCopy
 
   return {
     estimated,
-    label:
-      total > 0
+    label: stories.some(story => story.followup_question)
+      ? t('stories_reviewed', { p1: resolved, p2: total })
+      : total > 0
         ? t('of_2', { p1: formatPlanningCount(resolved, t('resolved_story'), t('resolved_stories')), p2: total })
         : t('no_linked_stories'),
     pending,
@@ -244,6 +245,7 @@ export function buildPlanningSessionSummaryMarkdown({
     const title = story.user_story?.title ?? t('story', { p1: index + 1 })
     const estimate = story.final_estimate ? t('final_3', { p1: story.final_estimate }) : ''
     lines.push(`- ${title} · ${getPlanningStoryStatusLabel(story.status, t)}${estimate}`)
+    if (story.followup_question) lines.push('  ' + t('followup_saved', { p1: story.followup_question }))
   })
 
   return lines.join('\n')

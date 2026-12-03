@@ -2,7 +2,7 @@ import { supabase } from '../lib/supabaseClient'
 
 const sessionColumns =
   'id, project_id, team_id, facilitator_id, presented_story_id, name, status, scoring_scale, scoring_values, vote_time_limit_seconds, allow_revote, reveal_votes_after_all, allow_abstention, allow_observers, invite_code, started_at, completed_at, canceled_at, created_at, updated_at'
-const sessionStoryFields = 'id, session_id, user_story_id, position, status, final_estimate, final_estimate_numeric, estimated_by, estimated_at, created_at, updated_at'
+const sessionStoryFields = 'id, session_id, user_story_id, position, status, followup_question, final_estimate, final_estimate_numeric, estimated_by, estimated_at, created_at, updated_at'
 const storySummaryFields = 'id, title, input_context, user_story, acceptance_criteria, estimation_status, created_at, story_group_id, import_provider:import_source->>provider'
 const sessionStorySummaryColumns = `${sessionStoryFields}, user_story:user_stories(${storySummaryFields})`
 const sessionStoryColumns = `${sessionStoryFields}, user_story:user_stories(${storySummaryFields}, input_requirements, objective, business_rules, import_description:import_source->>description)`
@@ -123,7 +123,7 @@ export async function getPlanningPokerSession({ sessionId, userId }) {
 
     const { data, error } = await supabase
       .from('planning_poker_sessions')
-      .select(sessionColumns)
+      .select(`${sessionColumns}, warmup_phase, warmup_ends_at, warmup_distribution`)
       .eq('id', sessionId)
       .maybeSingle()
 
@@ -137,6 +137,31 @@ export async function getPlanningPokerSession({ sessionId, userId }) {
     console.error('Unexpected getPlanningPokerSession error:', error)
     return { success: false, error, data: null }
   }
+}
+
+export async function changePlanningPractice(sessionId, action, card = null) {
+  const { data, error } = await supabase.rpc('planning_poker_practice', {
+    p_session_id: sessionId, p_action: action, p_card: card,
+  })
+  return { success: !error, data, error }
+}
+
+export async function readOwnPlanningCard({ sessionId, userId, activeRound, practicing }) {
+  if (practicing) {
+    const { data, error } = await supabase.from('planning_poker_practice_votes')
+      .select('card').eq('session_id', sessionId).eq('user_id', userId).maybeSingle()
+    return { success: !error, data: data?.card, error }
+  }
+  if (!activeRound) return { success: true, data: null }
+  const { data, error } = await supabase.rpc('my_planning_poker_card', { p_round_id: activeRound.id })
+  return { success: !error, data, error }
+}
+
+export async function deferPlanningQuestion(roundId, question) {
+  const { data, error } = await supabase.rpc('defer_planning_poker_question', {
+    p_round_id: roundId, p_question: question,
+  })
+  return { success: !error, data, error }
 }
 
 export async function getPlanningPokerSessionByInviteCode({ inviteCode, userId }) {

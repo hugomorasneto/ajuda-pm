@@ -1547,6 +1547,7 @@ async function mockPlanningPoker(context, {
   const endpoints = new Set([
     'projects', 'search_user_story_groups', 'planning_poker_sessions', 'planning_poker_session_stories',
     'planning_poker_participants', 'planning_poker_rounds', 'planning_poker_vote_status', 'planning_poker_votes',
+    'my_planning_poker_card',
     'planning_poker_results', 'create_planning_poker_session', 'join_planning_poker_session', 'cast_planning_poker_vote',
     'reveal_planning_poker_round', 'extend_planning_poker_round', 'seal_planning_poker_estimate', 'add_project_member_by_email', 'planning-poker-invite',
   ])
@@ -1597,6 +1598,10 @@ async function mockPlanningPoker(context, {
       }
       case 'join_planning_poker_session':
         return route.fulfill({ json: [participant] })
+      case 'my_planning_poker_card':
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify(
+          votes.findLast(vote => vote.round_id === body.p_round_id && vote.participant_id === participant.id)?.vote_value ?? null,
+        ) })
       case 'cast_planning_poker_vote':
         votes.push({
           id: 'vote-a', round_id: round.id, participant_id: participant.id,
