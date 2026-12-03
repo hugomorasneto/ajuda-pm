@@ -416,6 +416,26 @@ export async function startPlanningPokerRound({ sessionStoryId, voteTimeLimitSec
   }
 }
 
+export async function extendPlanningPokerRound({ roundId, expectedEndsAt, userId }) {
+  const userError = requireUser(userId, null)
+  if (userError) return userError
+
+  const { data, error } = await supabase.rpc('extend_planning_poker_round', {
+    p_round_id: roundId,
+    p_expected_ends_at: expectedEndsAt,
+  })
+  return { success: !error, error, data }
+}
+
+export async function confirmPlanningPokerDeadline(roundId, endsAt) {
+  const { data, error } = await supabase.from('planning_poker_rounds')
+    .select('status, ends_at')
+    .eq('id', roundId)
+    .limit(1)
+  const current = data?.[0]
+  return !error && current?.status === 'voting' && current.ends_at === endsAt
+}
+
 export async function castPlanningPokerVote({ roundId, voteValue, voteKind = 'estimate', userId }) {
   try {
     const userError = requireUser(userId, null)

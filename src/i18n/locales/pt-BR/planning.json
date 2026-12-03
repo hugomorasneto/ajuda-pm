@@ -683,5 +683,17 @@
   "room_unsure": "Não sei",
   "room_share": "Compartilhar a Roda",
   "room_vote_distribution": "Distribuição dos votos",
-  "room_card_count": "{{p1}} — total de votos: {{p2}}"
+  "room_card_count": "{{p1}} — total de votos: {{p2}}",
+  "room_extend_time": "+30 segundos",
+  "room_time_extended": "Prazo ampliado em 30 segundos para todos.",
+  "room_deadline_already_changed": "O prazo já mudou. Confira o novo tempo da votação.",
+  "room_audio": "Som",
+  "room_audio_timer": "Aviso de fim de tempo",
+  "room_audio_timer_volume": "Volume do aviso",
+  "room_audio_ambience": "Ambiente da fogueira",
+  "room_audio_ambience_volume": "Volume do ambiente",
+  "room_audio_mute": "Silenciar meu áudio",
+  "room_audio_unavailable": "O navegador não ativou o áudio. A votação continua com avisos visuais.",
+  "room_discussion_extremes": "Menor estimativa: {{p1}} · Maior estimativa: {{p2}}",
+  "room_discussion_question": "Que parte do trabalho vocês imaginaram de forma diferente?"
 }

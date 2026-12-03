@@ -1548,7 +1548,7 @@ async function mockPlanningPoker(context, {
     'projects', 'search_user_story_groups', 'planning_poker_sessions', 'planning_poker_session_stories',
     'planning_poker_participants', 'planning_poker_rounds', 'planning_poker_vote_status', 'planning_poker_votes',
     'planning_poker_results', 'create_planning_poker_session', 'join_planning_poker_session', 'cast_planning_poker_vote',
-    'reveal_planning_poker_round', 'seal_planning_poker_estimate', 'add_project_member_by_email', 'planning-poker-invite',
+    'reveal_planning_poker_round', 'extend_planning_poker_round', 'seal_planning_poker_estimate', 'add_project_member_by_email', 'planning-poker-invite',
   ])
   await context.route((url) => url.origin === 'http://127.0.0.1:54321' &&
     endpoints.has(url.pathname.split('/').at(-1)), async (route) => {
@@ -1607,6 +1607,9 @@ async function mockPlanningPoker(context, {
         round.status = 'revealed'
         session.status = 'revealed'
         return route.fulfill({ json: [round] })
+      case 'extend_planning_poker_round':
+        round.ends_at = new Date(Date.parse(round.ends_at) + 30_000).toISOString()
+        return route.fulfill({ json: round.ends_at })
       case 'seal_planning_poker_estimate':
         roomStory.status = 'estimated'
         roomStory.final_estimate = body.p_final_estimate
@@ -1776,6 +1779,30 @@ test('Sala preserva voto, sigilo, estimativa e convite ao trocar de idioma', asy
   await expect(page.getByRole('region', { name: 'Resumo final da sessão' })).toBeVisible()
   await expect(page.getByRole('combobox', { name: 'Idioma' })).toHaveCount(0)
   expect(errors).toEqual([])
+})
+
+test('Roda oferece tempo extra, áudio individual e guia de divergência', async ({ page, context }) => {
+  const { calls } = await mockPlanningPoker(context)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto(pokerRoomPath + '?lang=pt-BR')
+  await page.getByText('Som', { exact: true }).click()
+  await expect(page.getByRole('checkbox', { name: 'Aviso de fim de tempo' })).not.toBeChecked()
+  await expect(page.getByRole('checkbox', { name: 'Ambiente da fogueira' })).not.toBeChecked()
+  await page.getByRole('checkbox', { name: 'Ambiente da fogueira' }).check()
+  await expect(page.getByRole('checkbox', { name: 'Ambiente da fogueira' })).toBeChecked()
+  await page.getByRole('checkbox', { name: 'Silenciar meu áudio' }).check()
+  await expect(page.getByRole('checkbox', { name: 'Silenciar meu áudio' })).toBeChecked()
+  await page.getByText('Som', { exact: true }).click()
+
+  await page.getByRole('button', { name: '+30 segundos', exact: true }).click()
+  await expect(page.getByText('Prazo ampliado em 30 segundos para todos.', { exact: true })).toBeVisible()
+  expect(calls('extend_planning_poker_round')[0].body).toEqual({ p_round_id: 'round-a', p_expected_ends_at: expect.any(String) })
+  await page.locator('.planning-poker-room__cards').getByRole('button', { name: '1', exact: true }).click()
+  await page.getByRole('button', { name: 'Revelar votos', exact: true }).click()
+  await expect(page.getByText('Que parte do trabalho vocês imaginaram de forma diferente?', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Votar novamente', exact: true })).toBeEnabled()
+  const value = page.locator('.planning-poker-room__distribution li strong').first()
+  await expect(value).toHaveCSS('animation-name', 'none')
 })
 
 test('Roda acompanha o segundo caso após reconectar e apresenta os critérios formatados', async ({ page, context }) => {

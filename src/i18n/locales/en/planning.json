@@ -683,5 +683,17 @@
   "room_unsure": "Not sure",
   "room_share": "Share the room",
   "room_vote_distribution": "Vote distribution",
-  "room_card_count": "{{p1}} — total votes: {{p2}}"
+  "room_card_count": "{{p1}} — total votes: {{p2}}",
+  "room_extend_time": "+30 seconds",
+  "room_time_extended": "Added 30 seconds for everyone.",
+  "room_deadline_already_changed": "The deadline has changed. Check the updated voting time.",
+  "room_audio": "Sound",
+  "room_audio_timer": "End-of-vote sound",
+  "room_audio_timer_volume": "Alert volume",
+  "room_audio_ambience": "Campfire ambience",
+  "room_audio_ambience_volume": "Ambience volume",
+  "room_audio_mute": "Mute my audio",
+  "room_audio_unavailable": "Your browser did not enable audio. Voting continues with on-screen alerts.",
+  "room_discussion_extremes": "Lowest estimate: {{p1}} · Highest estimate: {{p2}}",
+  "room_discussion_question": "What part of the work did you picture differently?"
 }

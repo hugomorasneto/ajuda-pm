@@ -15637,3 +15637,58 @@
     scroll-margin-top: 13rem;
   }
 }
+
+.planning-poker-room__sound {
+  position: relative;
+  min-width: 0;
+  color: var(--forge-text-secondary);
+}
+
+.planning-poker-room__sound summary {
+  cursor: pointer;
+}
+
+.planning-poker-room__sound-controls {
+  position: absolute;
+  z-index: 3;
+  top: calc(100% + var(--space-2));
+  inset-inline-end: 0;
+  width: min(17rem, 82vw);
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--forge-surface-inset);
+  border: 1px solid var(--forge-border);
+  border-radius: var(--radius-md);
+}
+
+.planning-poker-room__sound-controls input[type="range"] {
+  display: block;
+  width: 100%;
+  accent-color: var(--forge-ember);
+}
+
+.planning-poker-room__discussion {
+  border-inline-start: 3px solid var(--forge-ember);
+  padding-inline-start: var(--space-3);
+}
+
+.planning-poker-room__discussion p { margin: 0 0 var(--space-1); }
+.planning-poker-room__extreme { color: var(--forge-ember); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .planning-poker-room__distribution--reveal li > strong,
+  .planning-poker-room__revealed-votes--reveal .planning-poker-room__revealed-vote {
+    transform-origin: center;
+    animation: planning-poker-reveal 320ms ease-out both;
+  }
+}
+
+@keyframes planning-poker-reveal {
+  from { transform: perspective(28rem) rotateY(-65deg); text-shadow: 0 0 14px var(--forge-ember); }
+  to { transform: none; text-shadow: none; }
+}
+
+@media (max-width: 860px) {
+  .planning-poker-room__sound-controls { inset-inline: 0 auto; }
+}
