@@ -541,6 +541,7 @@
   "member_missing": "Member not found in this project.",
   "column_missing": "Column not found.",
   "session_expired": "Your session has expired. Sign in again to continue.",
+  "analysis_project_access_denied": "You do not have access to this project.",
   "invalid_analysis_input": "Select a project with stories before generating a diagnosis.",
   "analysis_rate_limit": "AI is busy right now. Try again in a moment.",
   "analysis_unavailable": "AI couldn’t analyze the project right now. Try again in a moment.",

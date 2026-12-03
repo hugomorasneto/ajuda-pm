@@ -541,6 +541,7 @@
   "member_missing": "Membro não encontrado neste projeto.",
   "column_missing": "Coluna não encontrada.",
   "session_expired": "Sua sessão expirou. Entre novamente para continuar.",
+  "analysis_project_access_denied": "Você não tem acesso a este projeto.",
   "invalid_analysis_input": "Selecione um projeto com histórias antes de gerar o diagnóstico.",
   "analysis_rate_limit": "A IA está com alta demanda agora. Tente novamente em alguns instantes.",
   "analysis_unavailable": "A IA não conseguiu analisar o projeto agora. Tente novamente em alguns instantes.",

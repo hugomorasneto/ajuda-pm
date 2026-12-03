@@ -1004,6 +1004,7 @@ function AdminPage() {
     setAccessFeedback(null)
     const response = await updateAdminUserAccess({
       userId: selectedAccessUser.id,
+      expectedUpdatedAt: selectedAccessUser.updated_at,
       ...payload,
     })
     setIsSavingAccess(false)
@@ -1016,12 +1017,7 @@ function AdminPage() {
       return
     }
 
-    const updatedAccess = response.data ?? {
-      plan: payload.plan,
-      forge_limit_override: payload.forgeLimitOverride,
-      access_notes: payload.notes,
-      updated_at: new Date().toISOString(),
-    }
+    const updatedAccess = response.data
 
     const mergedUser = {
       ...selectedAccessUser,

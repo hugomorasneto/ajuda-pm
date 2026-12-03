@@ -153,6 +153,7 @@
   "change_access_invalid_limit": "Limite de forjas inválido. Use um número inteiro entre 0 e {{max}}.",
   "change_access_user_missing": "Usuário não encontrado.",
   "change_access_failed": "Não foi possível salvar o acesso agora. Verifique os dados e tente novamente.",
+  "change_access_stale": "O acesso mudou desde que você abriu o formulário. Atualize a página antes de salvar.",
   "change_access_unavailable": "Não foi possível salvar o acesso agora. Tente novamente.",
   "page": "Página"
 }

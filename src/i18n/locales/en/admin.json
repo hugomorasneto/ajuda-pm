@@ -153,6 +153,7 @@
   "change_access_invalid_limit": "Invalid forge limit. Enter a whole number between 0 and {{max}}.",
   "change_access_user_missing": "User not found.",
   "change_access_failed": "Could not save access. Check the details and try again.",
+  "change_access_stale": "Access changed since you opened the form. Refresh the page before saving.",
   "change_access_unavailable": "Could not save access right now. Try again.",
   "page": "Page"
 }

@@ -53,6 +53,7 @@ import { copyTextToClipboard } from '../utils/storyExport'
 const projectAnalysisErrorKeys = {
   INVALID_INPUT: 'invalid_analysis_input',
   AUTH_REQUIRED: 'session_expired',
+  PROJECT_ACCESS: 'analysis_project_access_denied',
   RATE_LIMIT: 'analysis_rate_limit',
   PROVIDER_UNAVAILABLE: 'analysis_unavailable',
   TIMEOUT: 'analysis_timeout',

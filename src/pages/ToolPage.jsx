@@ -111,6 +111,7 @@ function ToolPage() {
   const [searchParams] = useSearchParams()
   const projectIdFromQuery = searchParams.get('projectId')
   const storyIdFromQuery = searchParams.get('storyId')
+  const appliedQueryProjectIdRef = useRef(null)
   const loadedQueryStoryIdRef = useRef(null)
   const { user } = useAuth()
   const userId = user?.id ?? null
@@ -188,16 +189,21 @@ function ToolPage() {
   }, [selectedStoryId, selectedStoryProjectId])
 
   useEffect(() => {
-    if (!projectIdFromQuery || projects.length === 0 || selectedStoryId) return
+    if (!projectIdFromQuery) {
+      appliedQueryProjectIdRef.current = null
+      return
+    }
+
+    if (selectedStoryId || appliedQueryProjectIdRef.current === projectIdFromQuery) return
     if (!projects.some((project) => project.id === projectIdFromQuery)) return
-    if (selectedProjectId === projectIdFromQuery) return
 
     const timerId = setTimeout(() => {
+      appliedQueryProjectIdRef.current = projectIdFromQuery
       setSelectedProjectId(projectIdFromQuery)
     }, 0)
 
     return () => clearTimeout(timerId)
-  }, [projectIdFromQuery, projects, selectedProjectId, selectedStoryId])
+  }, [projectIdFromQuery, projects, selectedStoryId])
 
   useEffect(() => {
     if (!storyIdFromQuery || !userId || loadedQueryStoryIdRef.current === storyIdFromQuery) return

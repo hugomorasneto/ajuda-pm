@@ -731,6 +731,7 @@ function HistoryPage() {
       selectedStory.id,
       { project_id: nextProjectId },
       userId,
+      { expectedFields: { project_id: selectedStory.project_id ?? null } },
     )
     setIsAssigningProject(false)
 

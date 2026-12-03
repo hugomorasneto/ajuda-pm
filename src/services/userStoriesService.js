@@ -3,10 +3,19 @@ import { supabase } from '../lib/supabaseClient'
 const baseStoryColumns =
   'id, user_id, project_id, estimation_status, story_group_id, version_number, previous_version_id, regeneration_instruction, title, created_at, input_context, input_requirements, objective, user_story, acceptance_criteria, business_rules, gaps, qa_checklist, status, updated_at, import_source'
 
-export async function updateUserStory(id, data, userId, { expectedUpdatedAt } = {}) {
+export async function updateUserStory(id, data, userId, { expectedUpdatedAt, expectedFields } = {}) {
   try {
     if (!userId) {
       return { success: false, error: new Error('Usuário não autenticado.') }
+    }
+
+    if (expectedFields) {
+      const { data: updatedRows, error } = await supabase.rpc('update_user_story_if_current', {
+        p_story_id: id,
+        p_changes: data,
+        p_expected: expectedFields,
+      })
+      return { success: !error, data: updatedRows, error }
     }
 
     let query = supabase

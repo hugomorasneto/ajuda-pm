@@ -48,6 +48,10 @@ function mapProjectAnalysisHttpError(response, payload) {
     )
   }
 
+  if (response.status === 403 && payload?.code === 'PROJECT_ACCESS') {
+    return createProjectAnalysisError('PROJECT_ACCESS', 'Você não tem acesso a este projeto.')
+  }
+
   if (response.status === 401 || response.status === 403) {
     return createProjectAnalysisError(
       'AUTH_REQUIRED',

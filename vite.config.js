@@ -129,6 +129,7 @@ export default defineConfig(({ mode }) => ({
     },
   }],
   build: {
+    license: { fileName: 'third-party-licenses.md' },
     ...(mode === PILOT_MODE ? { outDir: 'dist-i18n-preview' } : {}),
     rollupOptions: {
       input: {
