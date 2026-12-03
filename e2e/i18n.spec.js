@@ -1504,7 +1504,7 @@ const pokerStoryTitle = 'Validar endereço'
 const pokerStoryText = 'Como cliente, quero confirmar meu endereço de entrega.'
 
 async function mockPlanningPoker(context, {
-  authenticated = true, initialStatus = 'voting', holdInviteLookup = false,
+  authenticated = true, initialStatus = 'voting', holdInviteLookup = false, twoStories = false,
 } = {}) {
   const traffic = await mockWorkspace(context, user, { authenticated })
   const project = { id: 'project-a', name: 'Checkout', owner_id: user.id }
@@ -1527,17 +1527,28 @@ async function mockPlanningPoker(context, {
     id: 'round-a', session_id: session.id, session_story_id: roomStory.id, status: 'voting', round_number: 1,
     started_at: new Date(Date.now() - 30_000).toISOString(), ends_at: new Date(Date.now() + 300_000).toISOString(),
   }
+  const secondStory = {
+    id: 'round-story-b', session_id: session.id, user_story_id: readyStories[1].id,
+    status: 'pending', position: 2,
+    user_story: {
+      ...readyStories[1],
+      user_story: 'Confirmar a **entrega** sem duplicar notificações.',
+      input_context: 'Fluxo de entrega',
+      acceptance_criteria: '- [ ] Registrar o horário de confirmação.',
+    },
+  }
   const participant = { id: 'participant-a', user_id: user.id, role: 'facilitator', status: 'joined' }
   const other = { id: 'participant-b', user_id: 'user-b', display_name: 'Joana', role: 'participant', status: 'joined' }
   const votes = [{ id: 'vote-b', round_id: round.id, participant_id: other.id, vote_kind: 'estimate', vote_value: '5', vote_numeric: 5 }]
   let created = initialStatus !== 'draft'
+  let failStoryRefresh = false
   let resumeLookup
   const lookupGate = holdInviteLookup ? new Promise((resolve) => { resumeLookup = resolve }) : Promise.resolve()
   const endpoints = new Set([
     'projects', 'search_user_story_groups', 'planning_poker_sessions', 'planning_poker_session_stories',
     'planning_poker_participants', 'planning_poker_rounds', 'planning_poker_vote_status', 'planning_poker_votes',
     'planning_poker_results', 'create_planning_poker_session', 'join_planning_poker_session', 'cast_planning_poker_vote',
-    'reveal_planning_poker_round', 'seal_planning_poker_estimate', 'add_project_member_by_email', 'planning-poker-invite',
+    'reveal_planning_poker_round', 'extend_planning_poker_round', 'seal_planning_poker_estimate', 'add_project_member_by_email', 'planning-poker-invite',
   ])
   await context.route((url) => url.origin === 'http://127.0.0.1:54321' &&
     endpoints.has(url.pathname.split('/').at(-1)), async (route) => {
@@ -1557,11 +1568,15 @@ async function mockPlanningPoker(context, {
         if (byCode) await lookupGate
         return route.fulfill({ json: created && (!byCode || byCode === 'eq.' + session.invite_code) ? [session] : [] })
       case 'planning_poker_session_stories':
-        return route.fulfill({ json: created ? [roomStory] : [] })
+        if (failStoryRefresh) {
+          failStoryRefresh = false
+          return route.fulfill({ status: 503, json: { message: 'Temporary story refresh failure' } })
+        }
+        return route.fulfill({ json: created ? [roomStory, ...(twoStories ? [secondStory] : [])] : [] })
       case 'planning_poker_participants':
         return route.fulfill({ json: [participant, other] })
       case 'planning_poker_rounds':
-        return route.fulfill({ json: initialStatus === 'voting' ? [round] : [] })
+        return route.fulfill({ json: (session.status === 'voting' || (!twoStories && initialStatus === 'voting')) ? [round] : [] })
       case 'planning_poker_vote_status':
         return route.fulfill({ json: votes.map((vote) => ({
           round_id: round.id, participant_id: vote.participant_id,
@@ -1592,6 +1607,9 @@ async function mockPlanningPoker(context, {
         round.status = 'revealed'
         session.status = 'revealed'
         return route.fulfill({ json: [round] })
+      case 'extend_planning_poker_round':
+        round.ends_at = new Date(Date.parse(round.ends_at) + 30_000).toISOString()
+        return route.fulfill({ json: round.ends_at })
       case 'seal_planning_poker_estimate':
         roomStory.status = 'estimated'
         roomStory.final_estimate = body.p_final_estimate
@@ -1611,6 +1629,15 @@ async function mockPlanningPoker(context, {
     traffic,
     calls: (endpoint) => traffic.filter(({ pathname }) => pathname.endsWith('/' + endpoint)),
     resumeLookup,
+    openSecondStory: () => {
+      roomStory.status = 'estimated'
+      secondStory.status = 'voting'
+      session.presented_story_id = secondStory.id
+      session.status = 'voting'
+      round.id = 'round-b'
+      round.session_story_id = secondStory.id
+    },
+    failNextStoryRefresh: () => { failStoryRefresh = true },
   }
 }
 
@@ -1685,7 +1712,7 @@ test('Sala preserva voto, sigilo, estimativa e convite ao trocar de idioma', asy
   const path = pokerRoomPath + '?ref=a%26b&lang=en#main-content'
   await page.goto(path)
   await expect(page.getByRole('button', { name: 'Abstain', exact: true })).toBeEnabled()
-  await expect(page.getByText('Votes hidden', { exact: true }).first()).toBeVisible()
+  await expect(page.locator('.planning-poker-room__cards-headline').getByText('Votes hidden', { exact: true })).toBeVisible()
   const beforeSwitch = traffic.length
   await page.getByRole('combobox', { name: 'Language' }).selectOption('pt-BR')
   await expect(page).toHaveURL(path.replace('lang=en', 'lang=pt-BR'))
@@ -1703,7 +1730,7 @@ test('Sala preserva voto, sigilo, estimativa e convite ao trocar de idioma', asy
   await expect(page.getByText('Abstention recorded. It stays hidden until the cards are revealed.', { exact: true })).toBeVisible()
   expect(calls('planning_poker_votes')).toHaveLength(0)
 
-  await page.getByRole('button', { name: 'Reveal cards', exact: true }).click()
+  await page.getByRole('button', { name: 'Reveal votes', exact: true }).click()
   await expect(page.getByLabel('Final value')).toBeVisible()
   await expect(page.locator('.planning-poker-room__revealed-votes').getByText('Abstain', { exact: true })).toBeVisible()
   await page.getByLabel('Final value').fill('8')
@@ -1719,6 +1746,7 @@ test('Sala preserva voto, sigilo, estimativa e convite ao trocar de idioma', asy
   expect(result).toContain('# Planning Poker result')
   expect(result).toContain(pokerStoryText)
   expect(result).toContain('Abstain')
+  await page.getByText('Share the room', { exact: true }).click()
   await page.getByRole('button', { name: 'Copy link for members', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Link copied', exact: true })).toBeVisible()
   const invite = new URL(await page.evaluate(() => navigator.clipboard.readText()))
@@ -1753,6 +1781,56 @@ test('Sala preserva voto, sigilo, estimativa e convite ao trocar de idioma', asy
   expect(errors).toEqual([])
 })
 
+test('Roda oferece tempo extra, áudio individual e guia de divergência', async ({ page, context }) => {
+  const { calls } = await mockPlanningPoker(context)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto(pokerRoomPath + '?lang=pt-BR')
+  await page.getByText('Som', { exact: true }).click()
+  await expect(page.getByRole('checkbox', { name: 'Aviso de fim de tempo' })).not.toBeChecked()
+  await expect(page.getByRole('checkbox', { name: 'Ambiente da fogueira' })).not.toBeChecked()
+  await page.getByRole('checkbox', { name: 'Ambiente da fogueira' }).check()
+  await expect(page.getByRole('checkbox', { name: 'Ambiente da fogueira' })).toBeChecked()
+  await page.getByRole('checkbox', { name: 'Silenciar meu áudio' }).check()
+  await expect(page.getByRole('checkbox', { name: 'Silenciar meu áudio' })).toBeChecked()
+  await page.getByText('Som', { exact: true }).click()
+
+  await page.getByRole('button', { name: '+30 segundos', exact: true }).click()
+  await expect(page.getByText('Prazo ampliado em 30 segundos para todos.', { exact: true })).toBeVisible()
+  expect(calls('extend_planning_poker_round')[0].body).toEqual({ p_round_id: 'round-a', p_expected_ends_at: expect.any(String) })
+  await page.locator('.planning-poker-room__cards').getByRole('button', { name: '1', exact: true }).click()
+  await page.getByRole('button', { name: 'Revelar votos', exact: true }).click()
+  await expect(page.getByText('Que parte do trabalho vocês imaginaram de forma diferente?', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Votar novamente', exact: true })).toBeEnabled()
+  const value = page.locator('.planning-poker-room__distribution li strong').first()
+  await expect(value).toHaveCSS('animation-name', 'none')
+})
+
+test('Roda acompanha o segundo caso após reconectar e apresenta os critérios formatados', async ({ page, context }) => {
+  const { calls, openSecondStory, failNextStoryRefresh } = await mockPlanningPoker(context, { initialStatus: 'active', twoStories: true })
+  await page.goto(pokerRoomPath + '?lang=pt-BR')
+  const story = page.locator('.planning-poker-room__story-focus h2')
+  await expect(story).toHaveText(pokerStoryTitle)
+
+  openSecondStory()
+  failNextStoryRefresh()
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect(story).toHaveText('Confirmar entrega', { timeout: 11000 })
+  const vote = page.locator('.planning-poker-room__cards').getByRole('button', { name: '3', exact: true })
+  await expect(vote).toBeEnabled()
+  await vote.click()
+  await expect(vote).toHaveAttribute('aria-pressed', 'true')
+  expect(calls('cast_planning_poker_vote').at(-1).body.p_round_id).toBe('round-b')
+
+  await page.getByRole('button', { name: 'Apresentar caso', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Confirmar entrega', exact: true })
+  await expect(dialog.getByRole('heading', { name: 'Critérios de aceite' })).toBeVisible()
+  await expect(dialog.locator('strong')).toHaveText('entrega')
+  await expect(dialog.getByRole('checkbox')).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Copiar código' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: 'Apresentar caso', exact: true })).toBeFocused()
+})
+
 test('Convite em inglês retorna após login e abre a sala no idioma escolhido durante a busca', async ({ page, context }) => {
   const { traffic, resumeLookup } = await mockPlanningPoker(context, { authenticated: false, holdInviteLookup: true })
   const destination = '/roda?codigo=CAMPFIRE42&ref=a%20b&lang=en#main-content'
@@ -1770,7 +1848,7 @@ test('Convite em inglês retorna após login e abre a sala no idioma escolhido d
   resumeLookup()
   await expect(page).toHaveURL(pokerRoomPath + '?lang=pt-BR')
   await expect(page.getByRole('heading', { name: pokerSessionName, exact: true, level: 1 })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Revelar as Runas', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Revelar votos', exact: true })).toBeVisible()
   expect(inviteLookups()).toHaveLength(1)
 })
 

@@ -106,6 +106,8 @@ try {
       'project-ai-diagnostics.sql',
       'migrations/20261117171616_free_lifetime_story_generation_quota.sql',
       'migrations/20261202142419_linear_story_import.sql',
+      'migrations/20261203054707_planning_poker_story_presentation.sql',
+      'migrations/20261203060653_planning_poker_extend_round.sql',
     ]) {
       try {
         sql(readFileSync(resolve(root, 'supabase', file), 'utf8'))

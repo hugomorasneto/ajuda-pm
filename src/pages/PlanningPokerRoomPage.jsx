@@ -5,6 +5,8 @@ import { formatNotice } from '../i18n/formatNotice'
 import Link from '../i18n/LocalizedLink'
 import { localizeHref } from '../i18n/routes'
 import { useAuth } from '../hooks/useAuth'
+import PlanningPokerCase from '../components/workspace/PlanningPokerCase'
+import PlanningPokerSound from '../components/workspace/PlanningPokerSound'
 import { addProjectMemberByEmail, checkCanManageProject, getProjectById } from '../services/projectsService'
 import {
   buildPlanningAccessRequestMessage,
@@ -22,6 +24,7 @@ import { copyTextToClipboard } from '../utils/storyExport'
 import {
   castPlanningPokerVote,
   completePlanningPokerSession,
+  extendPlanningPokerRound,
   getPlanningPokerSession,
   joinPlanningPokerSession,
   listPlanningPokerParticipants,
@@ -30,6 +33,7 @@ import {
   listPlanningPokerSessionStories,
   listPlanningPokerVotes,
   listPlanningPokerVoteStatus,
+  presentPlanningPokerStory,
   revealPlanningPokerRound,
   sealPlanningPokerEstimate,
   skipPlanningPokerStory,
@@ -47,6 +51,8 @@ const voteErrorKeys = new Map([
   ['Revele uma rodada antes de selar a estimativa.', 'reveal_before_sealing'],
   ['Apenas membros do projeto podem votar nesta sessão.', 'member_access_required'],
   ['Carta inválida para a escala desta sessão.', 'invalid_card'],
+  ['Encerre a votação atual antes de apresentar outra história.', 'case_finish_voting_first'],
+  ['O prazo da votação já mudou.', 'room_deadline_already_changed'],
 ])
 
 const inviteEmailErrorKeys = {
@@ -55,7 +61,9 @@ const inviteEmailErrorKeys = {
 }
 
 function getVoteLabel(vote, t) {
-  return vote.vote_kind === 'abstain' ? t('abstain') : vote.vote_value
+  if (vote.vote_kind === 'abstain') return t('abstain')
+  if (vote.vote_kind === 'unknown') return t('room_unsure')
+  return vote.vote_value
 }
 
 function formatDateTime(value, language) {
@@ -176,14 +184,20 @@ function buildRoomResultMarkdown({
 }
 
 function PlanningPokerRoomPage() {
-  const t = useCopy('planning')
-  const { language, preview } = useLanguage()
   const { projectId, sessionId } = useParams()
   const { user } = useAuth()
+  return <PlanningPokerRoom key={`${projectId}:${sessionId}:${user?.id}`} projectId={projectId} sessionId={sessionId} user={user} />
+}
+
+function PlanningPokerRoom({ projectId, sessionId, user }) {
+  const t = useCopy('planning')
+  const { language, preview } = useLanguage()
   const userId = user?.id ?? null
   const { setTopbarStatus } = useOutletContext() ?? {}
-  const hasJoinedRef = useRef(false)
+  const joinedRoomRef = useRef(null)
+  const latestLoadRef = useRef(0)
   const reloadTimerRef = useRef(null)
+  const presentationRef = useRef(null)
   const [session, setSession] = useState(null)
   const [project, setProject] = useState(null)
   const [sessionStories, setSessionStories] = useState([])
@@ -192,8 +206,10 @@ function PlanningPokerRoomPage() {
   const [results, setResults] = useState([])
   const [voteStatus, setVoteStatus] = useState([])
   const [revealedVotes, setRevealedVotes] = useState([])
-  const [selectedSessionStoryId, setSelectedSessionStoryId] = useState('')
-  const [finalEstimate, setFinalEstimate] = useState('')
+  const [browsedStory, setBrowsedStory] = useState(null)
+  const [draftEstimate, setDraftEstimate] = useState(null)
+  const [ownVote, setOwnVote] = useState(null)
+  const [connectedRoom, setConnectedRoom] = useState(null)
   const [canManageProject, setCanManageProject] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [isActing, setIsActing] = useState(false)
@@ -205,6 +221,7 @@ function PlanningPokerRoomPage() {
   const [roomCopyFeedback, setRoomCopyFeedback] = useState('')
   const [accessRequestFeedback, setAccessRequestFeedback] = useState('')
   const [notFound, setNotFound] = useState(false)
+  const [roomLoadFailed, setRoomLoadFailed] = useState(false)
   const [nowTick, setNowTick] = useState(() => Date.now())
   const inviteUrl = useMemo(
     () => buildInviteUrl({ inviteCode: session?.invite_code, projectId, sessionId, language: preview ? language : undefined }),
@@ -232,19 +249,18 @@ function PlanningPokerRoomPage() {
       (session.facilitator_id === userId || canManageProject || currentParticipant?.role === 'facilitator'),
   )
 
-  const currentStory = useMemo(() => {
-    if (selectedSessionStoryId) {
-      const selected = sessionStories.find((story) => story.id === selectedSessionStoryId)
-      if (selected) return selected
-    }
-
-    return (
-      sessionStories.find((story) => story.status === 'voting') ??
-      sessionStories.find((story) => story.status === 'pending') ??
-      sessionStories[0] ??
-      null
-    )
-  }, [selectedSessionStoryId, sessionStories])
+  const roomKey = `${sessionId}:${userId}`
+  const isConnected = connectedRoom === roomKey
+  const activeRound = rounds.find((round) => round.status === 'voting')
+  const expiredActiveRound = activeRound && isRoundTimerExpired(activeRound.ends_at, nowTick) ? activeRound : null
+  const presentedStory = sessionStories.find((story) => story.id === activeRound?.session_story_id)
+    ?? sessionStories.find((story) => story.id === session?.presented_story_id)
+    ?? sessionStories.find((story) => story.status === 'voting')
+    ?? sessionStories[0]
+  const presentationKey = `${roomKey}:${presentedStory?.id}:${activeRound?.id}`
+  const currentStory = (browsedStory?.presentationKey === presentationKey
+    && sessionStories.find((story) => story.id === browsedStory.id)) || presentedStory || null
+  const isBrowsingAnotherStory = Boolean(presentedStory && currentStory?.id !== presentedStory.id)
 
   const storyStatusCounts = useMemo(
     () =>
@@ -283,6 +299,8 @@ function PlanningPokerRoomPage() {
       null,
     [currentStoryRounds],
   )
+  const finalEstimate = draftEstimate?.roundId === currentRound?.id ? draftEstimate?.value ?? '' : ''
+  const selectedVote = ownVote?.roundId === currentRound?.id && ownVote?.userId === userId ? ownVote.value : null
   const currentRoundVoteStatus = useMemo(
     () => voteStatus.filter((status) => status.round_id === currentRound?.id),
     [currentRound?.id, voteStatus],
@@ -292,6 +310,14 @@ function PlanningPokerRoomPage() {
     [currentRound?.id, revealedVotes],
   )
   const voteSummary = useMemo(() => buildVoteSummary(currentRoundVotes), [currentRoundVotes])
+  const voteDistribution = useMemo(() => {
+    const counts = new Map()
+    for (const vote of currentRoundVotes) {
+      const label = getVoteLabel(vote, t)
+      counts.set(label, (counts.get(label) ?? 0) + 1)
+    }
+    return [...counts].sort(([a], [b]) => a.localeCompare(b, language, { numeric: true }))
+  }, [currentRoundVotes, language, t])
   const currentStoryResult = useMemo(
     () => results.find((result) => result.session_story_id === currentStory?.id) ?? null,
     [currentStory?.id, results],
@@ -369,6 +395,13 @@ function PlanningPokerRoomPage() {
     }
   }, [t, shouldShowResult, storyFinalEstimate, visibleSummary])
   const scoringValues = Array.isArray(session?.scoring_values) ? session.scoring_values : []
+  const estimateLabels = new Set(currentRoundVotes.filter((vote) => vote.vote_kind === 'estimate').map((vote) => vote.vote_value))
+  const estimatesInScale = scoringValues.filter((label) => estimateLabels.has(label))
+  const lowEstimate = estimatesInScale[0]
+  const highEstimate = estimatesInScale.at(-1)
+  const spreadInScale = scoringValues.indexOf(highEstimate) - scoringValues.indexOf(lowEstimate)
+  const guideDiscussion = currentRound?.status === 'revealed' && estimatesInScale.length > 1
+    && (voteSummary.divergence >= 3 || spreadInScale >= 2)
   const eligibleVoters = useMemo(
     () =>
       participants.filter(
@@ -559,6 +592,7 @@ function PlanningPokerRoomPage() {
       !roomClosed &&
       !storyLocked &&
       !isActing &&
+      !activeRound &&
       currentRound?.status !== 'voting',
   )
   const proposedFinalEstimate = String(
@@ -566,6 +600,7 @@ function PlanningPokerRoomPage() {
   ).trim()
   const canSealEstimate = Boolean(
     canFacilitate &&
+      !activeRound &&
       currentRound?.status === 'revealed' &&
       currentStory?.status !== 'estimated' &&
       proposedFinalEstimate &&
@@ -1004,9 +1039,16 @@ function PlanningPokerRoomPage() {
   const loadRoom = useCallback(async () => {
     if (!sessionId || !userId) return
 
+    const request = ++latestLoadRef.current
     setIsLoading(true)
     const sessionResponse = await getPlanningPokerSession({ sessionId, userId })
-    if (!sessionResponse.success || !sessionResponse.data) {
+    if (request !== latestLoadRef.current) return
+    if (!sessionResponse.success) {
+      setRoomLoadFailed(true)
+      setIsLoading(false)
+      return
+    }
+    if (!sessionResponse.data) {
       setIsLoading(false)
       setNotFound(true)
       return
@@ -1019,9 +1061,13 @@ function PlanningPokerRoomPage() {
       return
     }
 
-    if (!hasJoinedRef.current && !['completed', 'canceled'].includes(nextSession.status)) {
-      await joinPlanningPokerSession({ sessionId, userId })
-      hasJoinedRef.current = true
+    if (!['completed', 'canceled'].includes(nextSession.status)) {
+      if (joinedRoomRef.current?.key !== roomKey) {
+        joinedRoomRef.current = { key: roomKey, request: joinPlanningPokerSession({ sessionId, userId }) }
+      }
+      const join = await joinedRoomRef.current.request
+      if (request !== latestLoadRef.current) return
+      if (!join.success) joinedRoomRef.current = null
     }
 
     const [
@@ -1042,6 +1088,12 @@ function PlanningPokerRoomPage() {
       getProjectById({ projectId: nextSession.project_id, userId }),
     ])
 
+    if (request !== latestLoadRef.current) return
+    if (![storiesResponse, participantsResponse, roundsResponse, resultsResponse, voteStatusResponse].every((response) => response.success)) {
+      setRoomLoadFailed(true)
+      setIsLoading(false)
+      return
+    }
     const nextRounds = roundsResponse.success ? roundsResponse.data ?? [] : []
     const revealedRoundIds = nextRounds
       .filter((round) => ['revealed', 'closed'].includes(round.status))
@@ -1050,6 +1102,12 @@ function PlanningPokerRoomPage() {
       revealedRoundIds.map((roundId) => listPlanningPokerVotes({ roundId, userId })),
     )
 
+    if (request !== latestLoadRef.current) return
+    if (votesResponses.some((response) => !response.success)) {
+      setRoomLoadFailed(true)
+      setIsLoading(false)
+      return
+    }
     setSession(nextSession)
     setProject(projectResponse.success ? projectResponse.data : null)
     setSessionStories(storiesResponse.success ? storiesResponse.data ?? [] : [])
@@ -1059,19 +1117,10 @@ function PlanningPokerRoomPage() {
     setVoteStatus(voteStatusResponse.success ? voteStatusResponse.data ?? [] : [])
     setRevealedVotes(votesResponses.flatMap((response) => (response.success ? response.data ?? [] : [])))
     setCanManageProject(manageResponse.success ? Boolean(manageResponse.data) : false)
-    setSelectedSessionStoryId((current) => {
-      const nextStories = storiesResponse.success ? storiesResponse.data ?? [] : []
-      if (current && nextStories.some((story) => story.id === current)) return current
-      return (
-        nextStories.find((story) => story.status === 'voting')?.id ??
-        nextStories.find((story) => story.status === 'pending')?.id ??
-        nextStories[0]?.id ??
-        ''
-      )
-    })
     setNotFound(false)
+    setRoomLoadFailed(false)
     setIsLoading(false)
-  }, [projectId, sessionId, userId])
+  }, [projectId, roomKey, sessionId, userId])
 
   const scheduleReload = useCallback(() => {
     if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current)
@@ -1085,7 +1134,10 @@ function PlanningPokerRoomPage() {
       loadRoom()
     }, 0)
 
-    return () => clearTimeout(timerId)
+    return () => {
+      clearTimeout(timerId)
+      latestLoadRef.current += 1
+    }
   }, [loadRoom])
 
   useEffect(() => {
@@ -1097,13 +1149,43 @@ function PlanningPokerRoomPage() {
   }, [])
 
   useEffect(() => {
-    const channel = subscribeToPlanningPokerSession({ sessionId, onChange: scheduleReload })
+    if (!userId) return
+    let disposed = false
+    const channel = subscribeToPlanningPokerSession({
+      sessionId,
+      onChange: scheduleReload,
+      onStatus: (connected) => {
+        if (disposed) return
+        setConnectedRoom(connected ? roomKey : null)
+        if (connected) scheduleReload()
+      },
+    })
+    const handleOnline = () => scheduleReload()
+    const handleOffline = () => setConnectedRoom(null)
+    const handleVisibility = () => {
+      if (!document.hidden) scheduleReload()
+    }
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+    document.addEventListener('visibilitychange', handleVisibility)
 
     return () => {
+      disposed = true
       if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current)
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+      document.removeEventListener('visibilitychange', handleVisibility)
       channel?.unsubscribe()
     }
-  }, [scheduleReload, sessionId])
+  }, [roomKey, scheduleReload, sessionId, userId])
+
+  useEffect(() => {
+    if (!userId || isLoading || (isConnected && !roomLoadFailed) || roomClosed || notFound) return
+    const retry = setInterval(() => {
+      if (navigator.onLine && !document.hidden) scheduleReload()
+    }, 4000)
+    return () => clearInterval(retry)
+  }, [isConnected, isLoading, notFound, roomClosed, roomLoadFailed, scheduleReload, userId])
 
   useEffect(() => {
     if (typeof setTopbarStatus !== 'function') return
@@ -1126,15 +1208,16 @@ function PlanningPokerRoomPage() {
     setMessage('')
     setIsActing(true)
     const response = await action()
-    setIsActing(false)
-
     if (!response.success) {
+      setIsActing(false)
       setMessage(voteErrorKeys.get(response.error?.message) ?? 'could_not_complete_the_action_right_now')
+      scheduleReload()
       return null
     }
 
     if (successMessage) setMessage(successMessage)
     await loadRoom()
+    setIsActing(false)
     return response.data
   }
 
@@ -1267,18 +1350,24 @@ function PlanningPokerRoomPage() {
     }
   }
 
-  function handleSelectNextPendingStory() {
-    if (!nextPendingStory) return
+  async function handleStorySelection(story) {
+    if (canFacilitate && !roomClosed && !activeRound) {
+      if (isActing) return
+      const presented = await runAction(() => presentPlanningPokerStory({ sessionStoryId: story.id, userId }))
+      if (presented) setBrowsedStory(null)
+      return
+    }
+    setBrowsedStory({ id: story.id, presentationKey })
+  }
 
-    setSelectedSessionStoryId(nextPendingStory.id)
-    setFinalEstimate('')
-    setMessage('next_pending_story_selected')
+  async function handleSelectNextPendingStory() {
+    if (nextPendingStory) await handleStorySelection(nextPendingStory)
   }
 
   async function handleStartRound() {
     if (!currentStory) return
 
-    setFinalEstimate('')
+    setDraftEstimate(null)
     await runAction(
       () =>
         startPlanningPokerRound({
@@ -1290,7 +1379,7 @@ function PlanningPokerRoomPage() {
     )
   }
 
-  async function handleVote(value) {
+  async function handleVote(value, voteKind = value === '?' ? 'unknown' : 'estimate') {
     if (!currentRound) return
     if (!canCastVote) {
       setMessage(votingExpired
@@ -1300,33 +1389,12 @@ function PlanningPokerRoomPage() {
       return
     }
 
-    const voteKind = value === '?' ? 'unknown' : 'estimate'
-    await runAction(
-      () => castPlanningPokerVote({ roundId: currentRound.id, voteValue: value, voteKind, userId }),
-      'vote_recorded_it_stays_hidden_until_the',
+    const roundId = currentRound.id
+    const vote = await runAction(
+      () => castPlanningPokerVote({ roundId, voteValue: value, voteKind, userId }),
+      voteKind === 'abstain' ? 'abstention_recorded_it_stays_hidden_until_the' : 'vote_recorded_it_stays_hidden_until_the',
     )
-  }
-
-  async function handleAbstain() {
-    if (!currentRound) return
-    if (!canCastVote) {
-      setMessage(votingExpired
-        ? 'time_is_up_wait_for_the_cards'
-        : 'your_vote_has_been_recorded_this_session'
-      )
-      return
-    }
-
-    await runAction(
-      () =>
-        castPlanningPokerVote({
-          roundId: currentRound.id,
-          voteValue: 'Abster-se',
-          voteKind: 'abstain',
-          userId,
-        }),
-      'abstention_recorded_it_stays_hidden_until_the',
-    )
+    if (vote) setOwnVote({ roundId, userId, value })
   }
 
   async function handleRevealRound() {
@@ -1335,6 +1403,14 @@ function PlanningPokerRoomPage() {
     await runAction(
       () => revealPlanningPokerRound({ roundId: currentRound.id, userId }),
       'cards_revealed_3',
+    )
+  }
+
+  async function handleExtendRound() {
+    if (!currentRound?.ends_at || votingExpired || isActing) return
+    await runAction(
+      () => extendPlanningPokerRound({ roundId: currentRound.id, expectedEndsAt: currentRound.ends_at, userId }),
+      'room_time_extended',
     )
   }
 
@@ -1440,12 +1516,18 @@ function PlanningPokerRoomPage() {
         <div>
           <p className="projects-page__eyebrow">{t('planning_poker')}</p>
           <h1>{session?.name ?? t('loading_room')}</h1>
-          <p>
-            {t('estimate_one_story_at_a_time_keep')}
-          </p>
+          {(session || roomLoadFailed) && !roomClosed ? (
+            <p role="status" className="planning-poker-room__connection">
+              {t(isConnected && !roomLoadFailed ? 'room_connection_ready' : 'room_connection_syncing')}
+            </p>
+          ) : null}
         </div>
         <div className="planning-poker-room__hero-actions">
-          <div className="planning-poker-room__invite-box">
+          {session && !roomClosed ? (
+            <PlanningPokerSound expiredRoundId={expiredActiveRound?.id} expiredEndsAt={expiredActiveRound?.ends_at} />
+          ) : null}
+          <details className="planning-poker-room__invite-box">
+            <summary>{t('room_share')}</summary>
             <span>{t('code_2')}{" "}{session?.invite_code ?? '-'}</span>
             <div className="planning-poker-room__invite-actions">
               <button
@@ -1466,7 +1548,7 @@ function PlanningPokerRoomPage() {
               </button>
             </div>
             {shareMessage ? <p className="planning-poker-room__invite-message" role="status">{formatNotice(t, shareMessage)}</p> : null}
-          </div>
+          </details>
           <Link className="btn btn-secondary btn-small" to={`/projetos/${projectId}`}>
             {t('back_to_project')}
           </Link>
@@ -1474,7 +1556,7 @@ function PlanningPokerRoomPage() {
       </section>
 
       {message ? <p className="projects-page__message" role="status">{formatNotice(t, message)}</p> : null}
-      {isLoading ? <p className="projects-page__state">{t('loading_room')}</p> : null}
+      {!session && isLoading ? <p className="projects-page__state">{t('loading_room')}</p> : null}
 
       {session ? (
         <section
@@ -1565,83 +1647,18 @@ function PlanningPokerRoomPage() {
         </section>
       ) : null}
 
+      <dialog ref={presentationRef} className="planning-poker-room__presentation" aria-labelledby="planning-presentation-title">
+        <div className="planning-poker-room__presentation-head">
+          <h2 id="planning-presentation-title">{currentStory?.user_story?.title}</h2>
+          <form method="dialog">
+            <button className="btn btn-secondary btn-small" type="submit">{t('case_exit_presentation')}</button>
+          </form>
+        </div>
+        <PlanningPokerCase story={currentStory?.user_story} presentation />
+      </dialog>
+
       <div className="planning-poker-room__layout">
-        <aside className="panel planning-poker-room__stories" aria-label={t('stories_in_this_session')}>
-          <div className="projects-page__section-header">
-            <div>
-              <p className="projects-page__eyebrow">{t('artifacts')}</p>
-              <h2>{t('stories')}</h2>
-            </div>
-          </div>
-
-          <div className="planning-poker-room__story-progress" aria-label={t('session_story_progress')}>
-            <div className="planning-poker-room__story-progress-header">
-              <span>{t('progress')}</span>
-              <strong>{roomProgressLabel}</strong>
-            </div>
-            <div
-              className="planning-poker-room__story-progress-bar"
-              role="progressbar"
-              aria-label={t('completed_stories')}
-              aria-valuemin="0"
-              aria-valuemax="100"
-              aria-valuenow={roomProgressPercent}
-            >
-              <span style={{ width: `${roomProgressPercent}%` }} />
-            </div>
-            <div className="planning-poker-room__story-progress-chips" aria-label={t('story_status')}>
-              <span>{t('pending_count', { count: storyStatusCounts.pending })}</span>
-              <span>{storyStatusCounts.voting}{" "}{t('voting_2')}</span>
-              <span>{t('estimated_count', { count: storyStatusCounts.estimated })}</span>
-              <span>{t('skipped_count', { count: storyStatusCounts.skipped })}</span>
-            </div>
-          </div>
-
-          <div className="planning-poker-room__story-list">
-            {sessionStories.length > 0 ? (
-              sessionStories.map((story) => {
-                const safeStatus = story.status ?? 'pending'
-                const isActive = story.id === currentStory?.id
-                const storyRoundCount = storyRoundCounts.get(story.id) ?? 0
-                const storyRoundLabel = storyRoundCount === 1 ? t('1_round') : t('rounds', { p1: storyRoundCount })
-
-                return (
-                  <button
-                    key={story.id}
-                    type="button"
-                    className={[
-                      'planning-poker-room__story-card',
-                      `planning-poker-room__story-card--${safeStatus}`,
-                      isActive ? 'planning-poker-room__story-card--active' : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                    onClick={() => {
-                      setSelectedSessionStoryId(story.id)
-                      setFinalEstimate('')
-                    }}
-                  >
-                    <div className="planning-poker-room__story-card-header">
-                      <strong>{story.user_story?.title ?? t('untitled_story')}</strong>
-                      {isActive ? <span>{t('current')}</span> : null}
-                    </div>
-                    <div className="planning-poker-room__story-card-meta">
-                      <span className={`planning-poker-room__story-status planning-poker-room__story-status--${safeStatus}`}>
-                        {getStoryStatusLabel(safeStatus, t)}
-                      </span>
-                      <span>{storyRoundLabel}</span>
-                      {story.final_estimate ? <span>{t('final_2')}{" "}{story.final_estimate}</span> : null}
-                    </div>
-                  </button>
-                )
-              })
-            ) : (
-              <p className="projects-page__state">{t('no_stories_linked_to_this_session')}</p>
-            )}
-          </div>
-        </aside>
-
-        <main className="panel planning-poker-room__table" aria-label={t('voting_table')}>
+        <section className="panel planning-poker-room__table" aria-label={t('voting_table')}>
           <div className="planning-poker-room__story-focus">
             <div className="planning-poker-room__story-focus-head">
               <div>
@@ -1650,17 +1667,353 @@ function PlanningPokerRoomPage() {
               </div>
               <span>{currentStoryPositionLabel}</span>
             </div>
-            <p>
-              {currentStory?.user_story?.user_story ??
-                currentStory?.user_story?.input_context ??
-                t('start_a_round_to_estimate_this_story')}
-            </p>
+            {currentStory?.user_story ? (
+              <div className="planning-poker-room__case-actions">
+                <a className="btn btn-ghost btn-small" href="#planning-case-details">{t('case_details')}</a>
+                {canFacilitate ? (
+                  <button type="button" className="btn btn-secondary btn-small" onClick={() => presentationRef.current?.showModal()}>
+                    {t('case_present')}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            {isBrowsingAnotherStory ? (
+              <button type="button" className="btn btn-primary btn-small" onClick={() => setBrowsedStory(null)}>
+                {t(activeRound ? 'case_back_to_vote' : 'case_back_to_presentation')}
+              </button>
+            ) : null}
             {storyFinalEstimate ? (
               <div className="planning-poker-room__story-pills" aria-label={t('story_estimate')}>
                 <span>{t('sealed_estimate')}{" "}{storyFinalEstimate}</span>
               </div>
             ) : null}
           </div>
+
+          <div className="planning-poker-room__round-status" aria-label={t('current_round_summary')}>
+            <span>
+              <small>{t('round')}</small>
+              <strong>{currentRound ? getRoundStatusLabel(currentRound.status, t) : t('no_round_has_started')}</strong>
+            </span>
+            <span>
+              <small>{t('time')}</small>
+              <strong>{remainingTimeLabel}</strong>
+            </span>
+            <span>
+              <small>{t('participation')}</small>
+              <strong>{votingProgressLabel}</strong>
+            </span>
+            {hasUserVoted && currentRound?.status === 'voting' ? (
+              <span>
+                <small>{t('your_vote')}</small>
+                <strong>{session?.allow_revote ? t('recorded_changes_allowed') : t('recorded_changes_disabled')}</strong>
+              </span>
+            ) : null}
+          </div>
+
+          {canFacilitate ? (
+            <div className="planning-poker-room__facilitator" aria-label={t('facilitator_controls')}>
+              <div className="planning-poker-room__facilitator-copy">
+                <p className="projects-page__eyebrow">{t('facilitator')}</p>
+                <h3>{facilitatorPanel.title}</h3>
+                <p>{facilitatorPanel.description}</p>
+              </div>
+              {shouldShowFacilitatorActions ? (
+                <>
+                  <div className="planning-poker-room__facilitator-actions">
+                    {!activeRound && currentRound?.status !== 'revealed' ? <button
+                      type="button"
+                      className="btn btn-primary btn-small"
+                      onClick={handleStartRound}
+                      disabled={!canStartRound}
+                    >
+                      {currentRound ? t('room_vote_again') : t('room_open_vote')}
+                    </button> : null}
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-small"
+                      onClick={handleRevealRound}
+                      disabled={!canRevealRound}
+                    >
+                      {t('room_reveal_votes')}
+                    </button>
+                    {currentRound?.status === 'voting' && currentRound.ends_at ? (
+                      <button type="button" className="btn btn-secondary btn-small" onClick={handleExtendRound} disabled={votingExpired || isActing}>
+                        {t('room_extend_time')}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-small"
+                      onClick={handleSkipStory}
+                      disabled={!currentStory || isBrowsingAnotherStory || currentStory.status === 'estimated' || isActing}
+                    >
+                      {t('skip_story')}
+                    </button>
+                  </div>
+                  {revealActionHint ? <p className="planning-poker-room__action-hint">{revealActionHint}</p> : null}
+                </>
+              ) : (
+                <div className="planning-poker-room__facilitator-state" role="status">
+                  <span>{facilitatorStateLabel}</span>
+                  <p>
+                    {roomClosed
+                      ? t('facilitator_controls_are_closed_use_this_page')
+                      : t('select_a_pending_story_to_reopen_the')}
+                  </p>
+                  {storyLocked && nextPendingStory ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-small"
+                      onClick={handleSelectNextPendingStory}
+                      disabled={!canSelectNextPendingStory}
+                    >
+                      {t('select_next_pending_story')}
+                    </button>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {shouldShowVotingDeck ? (
+            <>
+              <div className="planning-poker-room__cards-headline">
+                <div>
+                <h3>{t('room_choose_card')}</h3>
+                </div>
+                <span>{voteVisibilityLabel}</span>
+              </div>
+
+              <div key={currentRound.id} className="planning-poker-room__cards" aria-label={t('estimation_cards')}>
+                {scoringValues.map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={`planning-poker-room__card${value === '?' ? ' planning-poker-room__card--muted' : ''}`}
+                    aria-pressed={selectedVote === value}
+                    onClick={() => handleVote(value)}
+                    disabled={!canCastVote || isActing}
+                  >
+                    {value === '?' ? t('room_unsure') : value}
+                  </button>
+                ))}
+                {session?.allow_abstention ? (
+                  <button
+                    type="button"
+                    className="planning-poker-room__card planning-poker-room__card--muted"
+                    aria-pressed={selectedVote === 'Abster-se'}
+                    onClick={() => handleVote('Abster-se', 'abstain')}
+                    disabled={!canCastVote || isActing}
+                  >
+                    {t('abstain')}
+                  </button>
+                ) : null}
+              </div>
+            </>
+          ) : (
+            <div className="planning-poker-room__deck-state" aria-label={t('round_card_status')}>
+              <div>
+                <p className="projects-page__eyebrow">{t('team_cards')}</p>
+                <h3>{roomClosed || storyLocked ? t('voting_closed') : t('waiting_for_a_round')}</h3>
+                <p>
+                  {roomClosed || storyLocked
+                    ? t('the_cards_are_stored_in_the_history')
+                    : t('cards_appear_when_the_facilitator_opens_voting')}
+                </p>
+              </div>
+              <span>{voteVisibilityLabel}</span>
+            </div>
+          )}
+
+          {shouldShowResult && visibleSummary ? (
+            <section className="planning-poker-room__result" aria-label={t('round_result')}>
+              {voteDistribution.length > 0 ? (
+                <div key={currentRound?.id} className={`planning-poker-room__distribution${currentRound?.status === 'revealed' ? ' planning-poker-room__distribution--reveal' : ''}`}>
+                  <h3>{t('room_vote_distribution')}</h3>
+                  <ul>
+                    {voteDistribution.map(([label, count]) => (
+                      <li key={label}>
+                        <strong className={guideDiscussion && (label === lowEstimate || label === highEstimate) ? 'planning-poker-room__extreme' : undefined}>{label}</strong>
+                        <meter min={0} max={currentRoundVotes.length} value={count} aria-label={t('room_card_count', { p1: label, p2: count })} />
+                        <span>{count}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {guideDiscussion ? (
+                <div className="planning-poker-room__discussion">
+                  <p>{t('room_discussion_extremes', { p1: lowEstimate, p2: highEstimate })}</p>
+                  <strong>{t('room_discussion_question')}</strong>
+                </div>
+              ) : null}
+
+              {consensusInsight ? (
+                <div
+                  className={`planning-poker-room__consensus planning-poker-room__consensus--${consensusInsight.tone}`}
+                >
+                  <div>
+                    <p className="projects-page__eyebrow">{t('round_decision')}</p>
+                    <h3>{consensusInsight.label}</h3>
+                    <p>{consensusInsight.description}</p>
+                  </div>
+                  <div className="planning-poker-room__consensus-score">
+                    <span>{t('suggested_consensus')}</span>
+                    <strong>{consensusInsight.suggestion || '-'}</strong>
+                  </div>
+                </div>
+              ) : null}
+
+              {storyFinalEstimate && currentStory?.status === 'estimated' ? (
+                <div className="planning-poker-room__sealed-result" role="status">
+                  <div>
+                    <p className="projects-page__eyebrow">{t('estimate_sealed')}</p>
+                    <h3>{storyFinalEstimate}</h3>
+                    <p>{t('the_final_decision_is_recorded_in_the')}</p>
+                  </div>
+                  <span>{formatDateTime(currentStoryResult?.created_at ?? currentStory?.updated_at, language)}</span>
+                </div>
+              ) : null}
+
+              <div className="planning-poker-room__result-actions" aria-label={t('round_result_actions')}>
+                {canFacilitate && currentRound?.status === 'revealed' && !storyLocked ? (
+                  <button type="button" className="btn btn-secondary btn-small" onClick={handleStartRound} disabled={!canStartRound}>
+                    {t('room_vote_again')}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-small"
+                  onClick={handleCopyRoundResult}
+                  disabled={!visibleSummary}
+                >
+                  {t('copy_result')}
+                </button>
+                {nextPendingStory ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-small"
+                    onClick={handleSelectNextPendingStory}
+                    disabled={!canSelectNextPendingStory}
+                  >
+                    {t('next_pending_story')}
+                  </button>
+                ) : null}
+              </div>
+
+              <details className="planning-poker-room__result-details" open={!storyFinalEstimate}>
+                <summary>
+                  <span>{t('round_metrics')}</span>
+                  <strong>{storyFinalEstimate ? t('final', { p1: storyFinalEstimate }) : t('suggestion', { p1: visibleSummary.suggestion || '-' })}</strong>
+                </summary>
+                <div className="planning-poker-room__summary-grid">
+                  {storyFinalEstimate ? <span>{t('final_2')}{" "}{storyFinalEstimate}</span> : null}
+                  <span>{t('average_2')}{" "}{formatNumber(visibleSummary.average, language)}</span>
+                  <span>{t('median_2')}{" "}{formatNumber(visibleSummary.median, language)}</span>
+                  <span>{t('lowest')}{" "}{formatNumber(visibleSummary.lowest, language)}</span>
+                  <span>{t('highest')}{" "}{formatNumber(visibleSummary.highest, language)}</span>
+                  <span>{t('spread_2')}{" "}{formatNumber(visibleSummary.divergence, language)}</span>
+                  {visibleSummary.voteCount !== null && visibleSummary.voteCount !== undefined ? (
+                    <span>{t('votes_2')}{" "}{visibleSummary.voteCount}</span>
+                  ) : null}
+                  {visibleSummary.abstentionCount !== null && visibleSummary.abstentionCount !== undefined ? (
+                    <span>{t('abstentions_2')}{" "}{visibleSummary.abstentionCount}</span>
+                  ) : null}
+                  {visibleSummary.unknownCount !== null && visibleSummary.unknownCount !== undefined ? (
+                    <span>{t('not_sure_2')}{" "}{visibleSummary.unknownCount}</span>
+                  ) : null}
+                </div>
+              </details>
+
+              <details className="planning-poker-room__result-details" open={!storyFinalEstimate}>
+                <summary>
+                  <span>{t('votes_revealed')}</span>
+                  <strong>{currentRoundVotes.length}{" "}{t('revealed_cards')}</strong>
+                </summary>
+                <div key={currentRound?.id} className={`planning-poker-room__revealed-votes${currentRound?.status === 'revealed' ? ' planning-poker-room__revealed-votes--reveal' : ''}`} aria-label={t('votes_revealed')}>
+                  {currentRoundVotes.length > 0 ? (
+                    currentRoundVotes.map((vote) => {
+                      const participantIndex = participants.findIndex(
+                        (participant) => participant.id === vote.participant_id,
+                      )
+                      const participant = participants[participantIndex]
+
+                      return (
+                        <div key={vote.id} className="planning-poker-room__revealed-vote">
+                          <span>{getParticipantLabel(participant, userId, participantIndex, t)}</span>
+                          <strong>{getVoteLabel(vote, t)}</strong>
+                        </div>
+                      )
+                    })
+                  ) : (
+                    <p className="planning-poker-room__result-note">
+                      {t('individual_votes_are_available_after_the_cards')}
+                    </p>
+                  )}
+                </div>
+              </details>
+
+              {session?.status === 'completed' && allStoriesResolved ? (
+                <p className="planning-poker-room__result-note">
+                  {t('all_stories_in_this_session_were_completed')}
+                </p>
+              ) : null}
+
+              {canFacilitate && currentRound?.status === 'revealed' && currentStory?.status !== 'estimated' ? (
+                <form
+                  className="planning-poker-room__seal"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    handleSealEstimate()
+                  }}
+                >
+                  <div className="planning-poker-room__seal-copy">
+                    <p className="projects-page__eyebrow">{t('final_estimate')}</p>
+                    <h3>{t('seal_decision')}</h3>
+                    <p>
+                      {t('enter_the_agreed_estimate_the_suggestion_uses')}
+                    </p>
+                  </div>
+                  <div className="planning-poker-room__seal-controls">
+                    <label className="projects-page__field">
+                      <span>{t('final_value')}</span>
+                      <input
+                        type="text"
+                        value={finalEstimate}
+                        onChange={(event) => setDraftEstimate({ roundId: currentRound.id, value: event.target.value })}
+                        placeholder={visibleSummary.suggestion || t('e_g_5')}
+                        disabled={isActing}
+                      />
+                    </label>
+                    {consensusInsight?.suggestion ? (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-small"
+                        onClick={() => setDraftEstimate({ roundId: currentRound.id, value: consensusInsight.suggestion })}
+                        disabled={isActing}
+                      >
+                        {t('use_suggestion')}
+                      </button>
+                    ) : null}
+                    <button type="submit" className="btn btn-primary btn-small" disabled={!canSealEstimate}>
+                      {t('seal_estimate')}
+                    </button>
+                    {visibleSummary?.suggestion && !finalEstimate ? (
+                      <p className="planning-poker-room__seal-note">
+                        {t('if_you_leave_the_field_as_is')}{" "}{visibleSummary.suggestion}{" "}{t('will_be_used')}
+                      </p>
+                    ) : null}
+                  </div>
+                </form>
+              ) : null}
+            </section>
+          ) : null}
+          {currentStory?.user_story ? (
+            <div id="planning-case-details" tabIndex={-1} className="planning-poker-room__case-details">
+              <PlanningPokerCase story={currentStory.user_story} />
+            </div>
+          ) : null}
 
           {storyContinuityPanel ? (
             <div
@@ -1684,27 +2037,6 @@ function PlanningPokerRoomPage() {
               ) : null}
             </div>
           ) : null}
-
-          <div className="planning-poker-room__round-status" aria-label={t('current_round_summary')}>
-            <span>
-              <small>{t('round')}</small>
-              <strong>{currentRound ? getRoundStatusLabel(currentRound.status, t) : t('no_round_has_started')}</strong>
-            </span>
-            <span>
-              <small>{t('time')}</small>
-              <strong>{remainingTimeLabel}</strong>
-            </span>
-            <span>
-              <small>{t('participation')}</small>
-              <strong>{votingProgressLabel}</strong>
-            </span>
-            {hasUserVoted && currentRound?.status === 'voting' ? (
-              <span>
-                <small>{t('your_vote')}</small>
-                <strong>{session?.allow_revote ? t('recorded_changes_allowed') : t('recorded_changes_disabled')}</strong>
-              </span>
-            ) : null}
-          </div>
 
           <div className="planning-poker-room__live-progress" aria-label={t('live_round_progress')}>
             <div className="planning-poker-room__live-progress-item">
@@ -1788,272 +2120,81 @@ function PlanningPokerRoomPage() {
             </div>
           ) : null}
 
-          {shouldShowVotingDeck ? (
-            <>
-              <div className="planning-poker-room__cards-headline">
-                <div>
-                  <p className="projects-page__eyebrow">{t('team_cards')}</p>
-                  <h3>{t('choose_your_card_2')}</h3>
-                </div>
-                <span>{t('nobody_sees_votes_before_the_reveal')}</span>
-              </div>
+        </section>
 
-              <div className="planning-poker-room__cards" aria-label={t('estimation_cards')}>
-                {scoringValues.map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    className="planning-poker-room__card"
-                    onClick={() => handleVote(value)}
-                    disabled={!canCastVote || isActing}
-                  >
-                    {value}
-                  </button>
-                ))}
-                {session?.allow_abstention ? (
-                  <button
-                    type="button"
-                    className="planning-poker-room__card planning-poker-room__card--muted"
-                    onClick={handleAbstain}
-                    disabled={!canCastVote || isActing}
-                  >
-                    {t('abstain')}
-                  </button>
-                ) : null}
-              </div>
-            </>
-          ) : (
-            <div className="planning-poker-room__deck-state" aria-label={t('round_card_status')}>
-              <div>
-                <p className="projects-page__eyebrow">{t('team_cards')}</p>
-                <h3>{roomClosed || storyLocked ? t('voting_closed') : t('waiting_for_a_round')}</h3>
-                <p>
-                  {roomClosed || storyLocked
-                    ? t('the_cards_are_stored_in_the_history')
-                    : t('cards_appear_when_the_facilitator_opens_voting')}
-                </p>
-              </div>
-              <span>{voteVisibilityLabel}</span>
+        <aside className="panel planning-poker-room__stories" aria-label={t('stories_in_this_session')}>
+          <div className="projects-page__section-header">
+            <div>
+              <p className="projects-page__eyebrow">{t('artifacts')}</p>
+              <h2>{t('stories')}</h2>
             </div>
-          )}
+          </div>
 
-          {canFacilitate ? (
-            <div className="planning-poker-room__facilitator" aria-label={t('facilitator_controls')}>
-              <div className="planning-poker-room__facilitator-copy">
-                <p className="projects-page__eyebrow">{t('facilitator')}</p>
-                <h3>{facilitatorPanel.title}</h3>
-                <p>{facilitatorPanel.description}</p>
-              </div>
-              {shouldShowFacilitatorActions ? (
-                <>
-                  <div className="planning-poker-room__facilitator-actions">
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-small"
-                      onClick={handleStartRound}
-                      disabled={!canStartRound}
-                    >
-                      {currentRound ? t('start_another_round') : t('start_round')}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-small"
-                      onClick={handleRevealRound}
-                      disabled={!canRevealRound}
-                    >
-                      {t('reveal_cards')}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-small"
-                      onClick={handleSkipStory}
-                      disabled={!currentStory || currentStory.status === 'estimated' || isActing}
-                    >
-                      {t('skip_story')}
-                    </button>
-                  </div>
-                  {revealActionHint ? <p className="planning-poker-room__action-hint">{revealActionHint}</p> : null}
-                </>
-              ) : (
-                <div className="planning-poker-room__facilitator-state" role="status">
-                  <span>{facilitatorStateLabel}</span>
-                  <p>
-                    {roomClosed
-                      ? t('facilitator_controls_are_closed_use_this_page')
-                      : t('select_a_pending_story_to_reopen_the')}
-                  </p>
-                  {storyLocked && nextPendingStory ? (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-small"
-                      onClick={handleSelectNextPendingStory}
-                      disabled={!canSelectNextPendingStory}
-                    >
-                      {t('select_next_pending_story')}
-                    </button>
-                  ) : null}
-                </div>
-              )}
+          <div className="planning-poker-room__story-progress" aria-label={t('session_story_progress')}>
+            <div className="planning-poker-room__story-progress-header">
+              <span>{t('progress')}</span>
+              <strong>{roomProgressLabel}</strong>
             </div>
-          ) : null}
+            <div
+              className="planning-poker-room__story-progress-bar"
+              role="progressbar"
+              aria-label={t('completed_stories')}
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow={roomProgressPercent}
+            >
+              <span style={{ width: `${roomProgressPercent}%` }} />
+            </div>
+            <div className="planning-poker-room__story-progress-chips" aria-label={t('story_status')}>
+              <span>{t('pending_count', { count: storyStatusCounts.pending })}</span>
+              <span>{storyStatusCounts.voting}{" "}{t('voting_2')}</span>
+              <span>{t('estimated_count', { count: storyStatusCounts.estimated })}</span>
+              <span>{t('skipped_count', { count: storyStatusCounts.skipped })}</span>
+            </div>
+          </div>
 
-          {shouldShowResult && visibleSummary ? (
-            <section className="planning-poker-room__result" aria-label={t('round_result')}>
-              {consensusInsight ? (
-                <div
-                  className={`planning-poker-room__consensus planning-poker-room__consensus--${consensusInsight.tone}`}
-                >
-                  <div>
-                    <p className="projects-page__eyebrow">{t('round_decision')}</p>
-                    <h3>{consensusInsight.label}</h3>
-                    <p>{consensusInsight.description}</p>
-                  </div>
-                  <div className="planning-poker-room__consensus-score">
-                    <span>{t('suggested_consensus')}</span>
-                    <strong>{consensusInsight.suggestion || '-'}</strong>
-                  </div>
-                </div>
-              ) : null}
+          <div className="planning-poker-room__story-list">
+            {sessionStories.length > 0 ? (
+              sessionStories.map((story) => {
+                const safeStatus = story.status ?? 'pending'
+                const isActive = story.id === currentStory?.id
+                const storyRoundCount = storyRoundCounts.get(story.id) ?? 0
+                const storyRoundLabel = storyRoundCount === 1 ? t('1_round') : t('rounds', { p1: storyRoundCount })
 
-              {storyFinalEstimate && currentStory?.status === 'estimated' ? (
-                <div className="planning-poker-room__sealed-result" role="status">
-                  <div>
-                    <p className="projects-page__eyebrow">{t('estimate_sealed')}</p>
-                    <h3>{storyFinalEstimate}</h3>
-                    <p>{t('the_final_decision_is_recorded_in_the')}</p>
-                  </div>
-                  <span>{formatDateTime(currentStoryResult?.created_at ?? currentStory?.updated_at, language)}</span>
-                </div>
-              ) : null}
-
-              <div className="planning-poker-room__result-actions" aria-label={t('round_result_actions')}>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-small"
-                  onClick={handleCopyRoundResult}
-                  disabled={!visibleSummary}
-                >
-                  {t('copy_result')}
-                </button>
-                {nextPendingStory ? (
+                return (
                   <button
+                    key={story.id}
                     type="button"
-                    className="btn btn-ghost btn-small"
-                    onClick={handleSelectNextPendingStory}
+                    className={[
+                      'planning-poker-room__story-card',
+                      `planning-poker-room__story-card--${safeStatus}`,
+                      isActive ? 'planning-poker-room__story-card--active' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    aria-current={isActive ? 'true' : undefined}
+                    disabled={canFacilitate && !roomClosed && !activeRound && isActing}
+                    onClick={() => handleStorySelection(story)}
                   >
-                    {t('next_pending_story')}
+                    <div className="planning-poker-room__story-card-header">
+                      <strong>{story.user_story?.title ?? t('untitled_story')}</strong>
+                      {isActive ? <span>{t('current')}</span> : null}
+                    </div>
+                    <div className="planning-poker-room__story-card-meta">
+                      <span className={`planning-poker-room__story-status planning-poker-room__story-status--${safeStatus}`}>
+                        {getStoryStatusLabel(safeStatus, t)}
+                      </span>
+                      <span>{storyRoundLabel}</span>
+                      {story.final_estimate ? <span>{t('final_2')}{" "}{story.final_estimate}</span> : null}
+                    </div>
                   </button>
-                ) : null}
-              </div>
-
-              <details className="planning-poker-room__result-details" open={!storyFinalEstimate}>
-                <summary>
-                  <span>{t('round_metrics')}</span>
-                  <strong>{storyFinalEstimate ? t('final', { p1: storyFinalEstimate }) : t('suggestion', { p1: visibleSummary.suggestion || '-' })}</strong>
-                </summary>
-                <div className="planning-poker-room__summary-grid">
-                  {storyFinalEstimate ? <span>{t('final_2')}{" "}{storyFinalEstimate}</span> : null}
-                  <span>{t('average_2')}{" "}{formatNumber(visibleSummary.average, language)}</span>
-                  <span>{t('median_2')}{" "}{formatNumber(visibleSummary.median, language)}</span>
-                  <span>{t('lowest')}{" "}{formatNumber(visibleSummary.lowest, language)}</span>
-                  <span>{t('highest')}{" "}{formatNumber(visibleSummary.highest, language)}</span>
-                  <span>{t('spread_2')}{" "}{formatNumber(visibleSummary.divergence, language)}</span>
-                  {visibleSummary.voteCount !== null && visibleSummary.voteCount !== undefined ? (
-                    <span>{t('votes_2')}{" "}{visibleSummary.voteCount}</span>
-                  ) : null}
-                  {visibleSummary.abstentionCount !== null && visibleSummary.abstentionCount !== undefined ? (
-                    <span>{t('abstentions_2')}{" "}{visibleSummary.abstentionCount}</span>
-                  ) : null}
-                  {visibleSummary.unknownCount !== null && visibleSummary.unknownCount !== undefined ? (
-                    <span>{t('not_sure_2')}{" "}{visibleSummary.unknownCount}</span>
-                  ) : null}
-                </div>
-              </details>
-
-              <details className="planning-poker-room__result-details" open={!storyFinalEstimate}>
-                <summary>
-                  <span>{t('votes_revealed')}</span>
-                  <strong>{currentRoundVotes.length}{" "}{t('revealed_cards')}</strong>
-                </summary>
-                <div className="planning-poker-room__revealed-votes" aria-label={t('votes_revealed')}>
-                  {currentRoundVotes.length > 0 ? (
-                    currentRoundVotes.map((vote) => {
-                      const participantIndex = participants.findIndex(
-                        (participant) => participant.id === vote.participant_id,
-                      )
-                      const participant = participants[participantIndex]
-
-                      return (
-                        <div key={vote.id} className="planning-poker-room__revealed-vote">
-                          <span>{getParticipantLabel(participant, userId, participantIndex, t)}</span>
-                          <strong>{getVoteLabel(vote, t)}</strong>
-                        </div>
-                      )
-                    })
-                  ) : (
-                    <p className="planning-poker-room__result-note">
-                      {t('individual_votes_are_available_after_the_cards')}
-                    </p>
-                  )}
-                </div>
-              </details>
-
-              {session?.status === 'completed' && allStoriesResolved ? (
-                <p className="planning-poker-room__result-note">
-                  {t('all_stories_in_this_session_were_completed')}
-                </p>
-              ) : null}
-
-              {canFacilitate && currentRound?.status === 'revealed' && currentStory?.status !== 'estimated' ? (
-                <form
-                  className="planning-poker-room__seal"
-                  onSubmit={(event) => {
-                    event.preventDefault()
-                    handleSealEstimate()
-                  }}
-                >
-                  <div className="planning-poker-room__seal-copy">
-                    <p className="projects-page__eyebrow">{t('final_estimate')}</p>
-                    <h3>{t('seal_decision')}</h3>
-                    <p>
-                      {t('enter_the_agreed_estimate_the_suggestion_uses')}
-                    </p>
-                  </div>
-                  <div className="planning-poker-room__seal-controls">
-                    <label className="projects-page__field">
-                      <span>{t('final_value')}</span>
-                      <input
-                        type="text"
-                        value={finalEstimate}
-                        onChange={(event) => setFinalEstimate(event.target.value)}
-                        placeholder={visibleSummary.suggestion || t('e_g_5')}
-                        disabled={isActing}
-                      />
-                    </label>
-                    {consensusInsight?.suggestion ? (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-small"
-                        onClick={() => setFinalEstimate(consensusInsight.suggestion)}
-                        disabled={isActing}
-                      >
-                        {t('use_suggestion')}
-                      </button>
-                    ) : null}
-                    <button type="submit" className="btn btn-primary btn-small" disabled={!canSealEstimate}>
-                      {t('seal_estimate')}
-                    </button>
-                    {visibleSummary?.suggestion && !finalEstimate ? (
-                      <p className="planning-poker-room__seal-note">
-                        {t('if_you_leave_the_field_as_is')}{" "}{visibleSummary.suggestion}{" "}{t('will_be_used')}
-                      </p>
-                    ) : null}
-                  </div>
-                </form>
-              ) : null}
-            </section>
-          ) : null}
-        </main>
+                )
+              })
+            ) : (
+              <p className="projects-page__state">{t('no_stories_linked_to_this_session')}</p>
+            )}
+          </div>
+        </aside>
 
         <aside className="panel planning-poker-room__guild" aria-label={t('team_members')}>
           <div className="projects-page__section-header">
