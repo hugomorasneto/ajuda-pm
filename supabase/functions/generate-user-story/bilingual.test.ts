@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict'
+import { parseBilingualRequest, repeatsBase, validateBilingualArtifact } from './bilingual.ts'
+
+const command = {
+  schema_version: 2,
+  request_id: 'f7f68b4d-6ec8-45d3-81dd-5612f934d916',
+  output_language: 'en',
+  input: {
+    input_context: 'Reagendar uma consulta.',
+    input_requirements: '',
+    input_adjustment: '',
+    regeneration_instruction: null,
+    previous_version_id: null,
+    project_id: null,
+  },
+}
+
+const artifact = {
+  title: 'Move an appointment',
+  objective: 'Keep a confirmed booking.',
+  user_story: 'As an administrator, I want to move the booking, so that the patient can attend.',
+  acceptance_criteria: [
+    'When the new slot is taken, keep the reservation.',
+    'If the time is free, move the booking.',
+    'Display the confirmed date.',
+  ],
+  qa_checklist: ['Check the time.', 'Verify the date.', 'Test a conflicting request.'],
+  business_rules: [],
+  gaps: [],
+  notes: '',
+}
+
+Deno.test('the envelope rejects ambiguous contracts, untrusted fields and languages before reservation', () => {
+  assert.equal(parseBilingualRequest(command).language, 'en')
+  for (const output_language of [undefined, null, '', [], 'EN', 'en-US', 'pt', 'en ']) {
+    assert.equal(parseBilingualRequest({ ...command, output_language }).error, 'UNSUPPORTED_LANGUAGE')
+  }
+  for (const extra of [{ input_context: 'legacy' }, { role: 'premium' }, { schema_version: '2' }, { user_id: 'other' }]) {
+    assert.equal(parseBilingualRequest({ ...command, ...extra }).error, 'INVALID_INPUT')
+  }
+  for (const extra of [{ draft_changes: {} }, { previous_version_id: command.request_id },
+    { project_id: 'invalid' }, { input_context: '  ' }, { generation_meta: {} }]) {
+    assert.equal(parseBilingualRequest({ ...command, input: { ...command.input, ...extra } }).error, 'INVALID_INPUT')
+  }
+})
+
+Deno.test('equivalent draft orders have the same identity and only editable fields are accepted', () => {
+  const refine = (draft_changes: object) => parseBilingualRequest({ ...command, input: {
+    ...command.input, previous_version_id: command.request_id,
+    base_updated_at: '2026-12-12T15:01:02.456789+00:00', draft_changes,
+  } })
+  const a = refine({ title: 'Booking', user_story: 'New text' })
+  const b = refine({ user_story: 'New text', title: 'Booking' })
+  assert.equal(a.error, undefined)
+  assert.equal(JSON.stringify(a.input), JSON.stringify(b.input))
+  assert.equal(refine({ objective: 'Invalid' }).error, 'INVALID_INPUT')
+})
+
+Deno.test('preserves English roles and contractions, cleans internally broken lines and ignores absence markers', () => {
+  const result = validateBilingualArtifact({
+    ...artifact, gaps: ['N/A', 'None.', 'Who confirms\nthe change?'], business_rules: ['nenhum'],
+  }, 'en')
+  assert.equal(result.artifact?.user_story, artifact.user_story)
+  assert.equal(result.qualityScore, 100)
+  assert.equal(result.cleaned, true)
+  assert.deepEqual(result.artifact?.gaps, ['Who confirms the change?'])
+  assert.deepEqual(result.artifact?.business_rules, [])
+  assert.equal(validateBilingualArtifact({
+    ...artifact, user_story: artifact.user_story.replace('I want', 'I’d like'),
+  }, 'en').error, undefined)
+})
+
+Deno.test('compares input rows with list output before charging a refinement', () => {
+  const base = {
+    ...artifact, notes: null, title: '  MOVE AN APPOINTMENT ',
+    acceptance_criteria: artifact.acceptance_criteria.join('\n'),
+  }
+  assert.equal(repeatsBase(artifact, base), true)
+  assert.equal(repeatsBase({ ...artifact, gaps: ['Which party confirms the change?'] }, base), false)
+})
+
+Deno.test('rejects invalid lists, duplicates, wrong language and generic titles without padding', () => {
+  for (const acceptance_criteria of [[], ['A', 'B', 'C'], ['Only one.', 'Only one', 'Only one!'], [null], 'invalid']) {
+    assert.equal(validateBilingualArtifact({ ...artifact, acceptance_criteria }, 'en').error, 'INVALID_GENERATION')
+  }
+  assert.equal(validateBilingualArtifact({ ...artifact, title: 'General adjustments' }, 'en').error, 'INVALID_GENERATION')
+  assert.equal(validateBilingualArtifact(artifact, 'pt-BR').error, 'LANGUAGE_MISMATCH')
+  assert.equal(validateBilingualArtifact({ ...artifact,
+    objective: 'Quando o horário estiver indisponível, o sistema deve manter a reserva original.',
+  }, 'en').error, 'LANGUAGE_MISMATCH')
+})
