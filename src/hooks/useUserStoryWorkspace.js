@@ -9,7 +9,6 @@ import {
 import {
   generateUserStory,
   getStoryGenerationUsage,
-  normalizeUserStoryGeneration,
 } from '../services/userStoryGenerationService'
 import { useAuth } from './useAuth'
 import { trackEvent } from '../services/analyticsService'
@@ -19,7 +18,10 @@ import {
 } from '../constants/app'
 import { defaultStoryFormat } from '../utils/storyFormat'
 import { copyTextToClipboard } from '../utils/storyExport'
-import { getImportedStoryEdits, mapImportedStory } from '../utils/importedStory'
+import { getImportedStoryEdits } from '../utils/importedStory'
+import { mapStoryArtifact, parseTextList } from '../utils/storyArtifact'
+
+export { parseTextList } from '../utils/storyArtifact'
 
 const generationErrorKeys = {
   INVALID_INPUT: 'generation_invalid',
@@ -34,45 +36,12 @@ const generationErrorKeys = {
   REQUEST_CONFLICT: 'generation_retry',
   RESERVATION_EXPIRED: 'generation_retry',
   STORY_REMOVED: 'generation_target_unavailable',
-}
-
-export function parseTextList(value) {
-  if (!value) return []
-  return String(value)
-    .split('\n')
-    .map((item) => item.trim())
-    .filter(Boolean)
-}
-
-function getStoryEditSnapshot(story) {
-  return {
-    title: story.title ?? null,
-    user_story: story.user_story ?? null,
-    acceptance_criteria: story.acceptance_criteria ?? null,
-  }
-}
-
-function mapStoryRowToGeneratedResult(story) {
-  if (story.import_source) return mapImportedStory(story)
-  return {
-    ...normalizeUserStoryGeneration({
-      title: story.title,
-      objective: story.objective,
-      user_story: story.user_story,
-      acceptance_criteria: parseTextList(story.acceptance_criteria),
-      business_rules: parseTextList(story.business_rules),
-      gaps: parseTextList(story.gaps),
-      qa_checklist: parseTextList(story.qa_checklist),
-      generation_meta: {
-        generated_by: 'history',
-        model_used: null,
-        quality_score: null,
-        guardrails_applied: false,
-      },
-    }),
-    storedStatus: story.status ?? 'generated',
-    editSnapshot: getStoryEditSnapshot(story),
-  }
+  BASE_CHANGED: 'generation_base_changed',
+  INVALID_GENERATION: 'generation_invalid_artifact',
+  UNCHANGED_REFINEMENT: 'refinement_unchanged',
+  LANGUAGE_MISMATCH: 'generation_language_mismatch',
+  UNSUPPORTED_LANGUAGE: 'generation_invalid',
+  GENERATION_PROTOCOL: 'generation_protocol_error',
 }
 
 
@@ -111,30 +80,6 @@ function buildClipboardText(result, t) {
   ].join('\n')
 }
 
-function formatInstructionList(title, items) {
-  if (!Array.isArray(items) || items.length === 0) return ''
-  return [
-    `${title}:`,
-    ...items.map((item, index) => `${index + 1}. ${item}`),
-  ].join('\n')
-}
-
-function buildRefinementGenerationAdjustment({ instruction, story }) {
-  return [
-    'Refine a versão atual sem descartar a matéria-prima original.',
-    `Feedback do usuário: ${instruction}`,
-    '',
-    'Versão atual para referência:',
-    story?.title ? `Título atual: ${story.title}` : '',
-    story?.objective ? `Objetivo atual: ${story.objective}` : '',
-    story?.user_story ? `User story atual: ${story.user_story}` : '',
-    formatInstructionList('Critérios de aceite atuais', story?.acceptance_criteria),
-    formatInstructionList('Trincas/gaps atuais', story?.gaps),
-    formatInstructionList('Checklist de QA atual', story?.qa_checklist),
-    'Preserve o contexto original, aplique o feedback e devolva uma nova versão completa.',
-  ].filter(Boolean).join('\n')
-}
-
 export function formatDateTime(value, locale = 'pt-BR') {
   if (!value) return '-'
   const date = new Date(value)
@@ -147,7 +92,7 @@ export function formatDateTime(value, locale = 'pt-BR') {
   }).format(date)
 }
 
-export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
+export function useUserStoryWorkspace(storyFormat = defaultStoryFormat, language = 'pt-BR') {
   const pageSize = 10
   const { user } = useAuth()
   const userId = user?.id ?? null
@@ -188,6 +133,17 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
   const usage = accountUsage?.userId === userId ? accountUsage.data : null
   const isSubmittingRef = useRef(false)
   const pendingGeneration = useRef(null)
+  const draftRevision = useRef(0)
+  const selectionRequest = useRef(0)
+  const activeUser = useRef(userId)
+  useEffect(() => {
+    if (activeUser.current !== userId) {
+      activeUser.current = userId
+      selectionRequest.current++
+      draftRevision.current++
+      pendingGeneration.current = null
+    }
+  }, [userId])
   const usageCount = usage?.usage_count ?? 0
   const userPlan = usage?.plan ?? 'free'
   const effectiveForgeLimit = usage ? usage.effective_limit : FREE_GENERATION_LIMIT
@@ -287,7 +243,9 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
   }, [])
 
   function fillScreenWithStory(story) {
-    const mapped = mapStoryRowToGeneratedResult(story)
+    draftRevision.current++
+    const mapped = mapStoryArtifact(story)
+    setSelectedBaseInput({ context: story.input_context ?? '', requirements: story.input_requirements ?? '' })
     setWorkspaceError('')
     setFormValues((prev) => ({
       ...prev,
@@ -308,6 +266,7 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
   }
 
   function handleFieldChange(field, value) {
+    draftRevision.current++
     setFormValues((prev) => ({ ...prev, [field]: value }))
     if (validationErrors[field]) {
       setValidationErrors((prev) => ({ ...prev, [field]: '' }))
@@ -315,6 +274,7 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
   }
 
   function handlePromptChipApply(field, snippet) {
+    draftRevision.current++
     setFormValues((prev) => {
       const current = prev[field] ?? ''
       if (current.includes(snippet.trim())) return prev
@@ -329,6 +289,7 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
   }
 
   function handleEditDraftChange(field, value) {
+    draftRevision.current++
     setEditDraft((prev) => {
       if (field === 'acceptance_criteria') {
         if (result?.importSource) return { ...prev, acceptance_criteria: value ? value.split('\n') : [] }
@@ -339,6 +300,9 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
   }
 
   function handleResetToCreate() {
+    if (isSubmittingRef.current || isSavingEdits || isLoadingSelection) return
+    draftRevision.current++
+    pendingGeneration.current = null
     setSelectedStoryId(null)
     setSelectedStoryGroupId(null)
     setSelectedStoryOwnerId(null)
@@ -361,11 +325,13 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
   }
 
   async function handleSelectVersion(storyId) {
-    if (!userId) return
+    if (!userId || isSubmittingRef.current || isSavingEdits) return
     setIsLoadingSelection(true)
     setWorkspaceError('')
 
+    const requestId = ++selectionRequest.current
     const response = await getUserStoryById(storyId, userId)
+    if (requestId !== selectionRequest.current) return
     if (!response.success || !response.data) {
       setWorkspaceError('could_not_load_the_selected_version')
       setSaveMessage({ key: 'error_loading_the_selected_version', tone: 'error' })
@@ -383,14 +349,16 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
   }
 
   async function handleSelectHistory(storyId) {
-    if (!userId) return
+    if (!userId || isSubmittingRef.current || isSavingEdits) return
 
     setIsLoadingSelection(true)
     setSaveMessage('')
     setCopyMessage('')
     setWorkspaceError('')
 
+    const requestId = ++selectionRequest.current
     const response = await getUserStoryById(storyId, userId)
+    if (requestId !== selectionRequest.current) return
     if (!response.success || !response.data) {
       setWorkspaceError('could_not_load_the_selected_user')
       setSaveMessage({ key: 'error_loading_the_selected_user_story', tone: 'error' })
@@ -403,10 +371,6 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
     setSelectedStoryGroupId(story.story_group_id ?? story.id)
     setSelectedStoryOwnerId(story.user_id ?? null)
     setSelectedStoryProjectId(story.project_id ?? null)
-    setSelectedBaseInput({
-      context: story.input_context ?? '',
-      requirements: story.input_requirements ?? '',
-    })
     fillScreenWithStory(story)
     await loadVersionsByGroup(story.story_group_id ?? story.id)
     setIsLoadingSelection(false)
@@ -436,7 +400,7 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
   }
 
   async function handleSaveEdits() {
-    if (!userId || !selectedStoryId || !result) return
+    if (!userId || !selectedStoryId || !result || isSubmittingRef.current) return
     if (!canEditSelectedStory) {
       setSaveMessage({ key: 'only_the_story_s_author_can_3', tone: 'error' })
       return
@@ -492,7 +456,7 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
   }
 
   async function handleSubmitStory(options = {}) {
-    if (isSubmittingRef.current) return false
+    if (isSubmittingRef.current || isSavingEdits || isLoadingSelection) return false
 
     const adjustmentOverride =
       typeof options.adjustment === 'string' ? options.adjustment : null
@@ -514,6 +478,7 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
       return false
     }
 
+    const revision = draftRevision.current
     isSubmittingRef.current = true
     setIsSubmitting(true)
     setSaveMessage('')
@@ -523,9 +488,6 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
     const contextTrimmed = formValuesForSubmit.problemContext.trim()
     const requirementsTrimmed = formValuesForSubmit.requirements.trim()
     const adjustmentTrimmed = formValuesForSubmit.adjustment.trim()
-    const generationAdjustment = typeof options.generationAdjustment === 'string' && options.generationAdjustment.trim()
-      ? options.generationAdjustment.trim()
-      : adjustmentTrimmed
     const isSameBaseInput =
       selectedBaseInput.context === contextTrimmed &&
       selectedBaseInput.requirements === requirementsTrimmed
@@ -543,28 +505,44 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
         },
       })
 
-      await new Promise((resolve) => {
-        setTimeout(resolve, 450)
-      })
-
       const input = {
         input_context: contextTrimmed,
         input_requirements: requirementsTrimmed,
-        input_adjustment: generationAdjustment,
+        input_adjustment: adjustmentTrimmed,
         regeneration_instruction: adjustmentTrimmed || null,
         project_id: shouldUseCurrentGroup ? selectedStoryProjectId : options.projectId || null,
         previous_version_id: shouldUseCurrentGroup ? selectedStoryId : null,
+        ...(shouldUseCurrentGroup ? {
+          base_updated_at: result?.updatedAt,
+          draft_changes: options.draftChanges ?? {},
+        } : {}),
       }
-      const pendingInput = JSON.stringify([userId, input])
-      if (pendingGeneration.current?.input !== pendingInput) {
-        pendingGeneration.current = { input: pendingInput, id: crypto.randomUUID() }
+      const payload = {
+        schema_version: 2,
+        output_language: shouldUseCurrentGroup
+          ? result?.generation_meta?.output_language ?? options.outputLanguage ?? language
+          : language,
+        input,
       }
+      const previous = pendingGeneration.current
+      const retry = options.retry && previous?.revision === revision && previous.userId === userId &&
+        previous.command.input.project_id === input.project_id
+      const command = retry ? previous.command : payload
+      const identity = JSON.stringify([userId, command])
+      const requestId = previous?.identity === identity ? previous.id : crypto.randomUUID()
+      pendingGeneration.current = { identity, id: requestId, command, userId, revision }
       const { generated, story: persisted } = await generateUserStory({
-        ...input,
-        request_id: pendingGeneration.current.id,
-      })
+        ...command,
+        request_id: requestId,
+      }, userId)
+      if (pendingGeneration.current?.id !== requestId) return false
       pendingGeneration.current = null
-      setResult({ ...generated, editSnapshot: getStoryEditSnapshot(persisted) })
+      if (draftRevision.current !== revision) {
+        setSaveMessage('generation_saved_in_history')
+        await Promise.all([loadUsage(), loadRecentStories()])
+        return false
+      }
+      setResult(generated)
       setEditDraft({
         title: generated.title,
         user_story: generated.user_story,
@@ -584,7 +562,7 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
 
       const quality = generated?.generation_meta?.quality_score
       const savedKey = shouldUseCurrentGroup ? 'refined_version' : 'first_version'
-      setSaveMessage(Number.isFinite(quality) && quality > 0
+      setSaveMessage(Number.isFinite(quality)
         ? { key: savedKey + '_score', values: { score: quality } }
         : savedKey + '_saved')
       await loadRecentStories()
@@ -600,6 +578,7 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
           story_group_id: persisted.story_group_id ?? null,
           version_number: persisted.version_number ?? null,
           quality_score: quality ?? null,
+          output_language: command.output_language,
           has_adjustment: Boolean(adjustmentTrimmed),
         },
       })
@@ -620,6 +599,7 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
 
       return true
     } catch (error) {
+      if (activeUser.current !== userId) return false
       if (error?.code === 'QUOTA_EXHAUSTED' && error.details.usage) {
         const serverUsage = error.details.usage
         setAccountUsage({ userId, data: serverUsage })
@@ -644,7 +624,6 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
       if (error?.code === 'REQUEST_CONFLICT' || error?.code === 'STORY_REMOVED') {
         pendingGeneration.current = null
       }
-      console.error('Falha ao gerar user story com IA:', error)
       const notice = {
         key: generationErrorKeys[error?.code] ?? 'could_not_generate_a_story_try',
         keepDraft: true,
@@ -659,7 +638,6 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
         metadata: {
           stage: error?.code === 'SAVE_FAILED' ? 'persist' : 'generate',
           error_code: error instanceof Error ? error.code ?? null : null,
-          error_message: error instanceof Error ? error.message : 'unknown_error',
         },
       })
       return false
@@ -669,7 +647,7 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
     }
   }
 
-  async function handleRefineStory(instruction) {
+  async function handleRefineStory(instruction, outputLanguage) {
     const adjustment = String(instruction ?? '').trim()
     if (!adjustment) {
       setSaveMessage({ key: 'describe_the_change_you_want_before', tone: 'error' })
@@ -686,30 +664,17 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
       return false
     }
 
-    const currentStory = {
-      ...result,
-      title: editDraft.title?.trim() || result.title,
-      user_story: editDraft.user_story?.trim() || result.user_story,
-      acceptance_criteria: editDraft.acceptance_criteria?.length > 0
-        ? editDraft.acceptance_criteria
-        : result.acceptance_criteria,
-    }
-    const generationAdjustment = buildRefinementGenerationAdjustment({
-      instruction: adjustment,
-      story: currentStory,
-    })
+    const draftChanges = {}
+    if (editDraft.title !== result.title) draftChanges.title = editDraft.title
+    if (editDraft.user_story !== result.user_story) draftChanges.user_story = editDraft.user_story
+    const criteria = editDraft.acceptance_criteria.join('\n')
+    if (criteria !== result.acceptance_criteria.join('\n')) draftChanges.acceptance_criteria = criteria
 
-    setFormValues((prev) => ({ ...prev, adjustment }))
-    const refined = await handleSubmitStory({ adjustment, generationAdjustment })
-    if (refined) {
-      setFormValues((prev) => ({ ...prev, adjustment: '' }))
-    }
-
-    return refined
+    return handleSubmitStory({ adjustment, outputLanguage, draftChanges })
   }
 
   async function handleAssignSelectedStoryToProject(projectId) {
-    if (!userId || !selectedStoryId || !result) return false
+    if (!userId || !selectedStoryId || !result || isSubmittingRef.current) return false
 
     setIsSavingEdits(true)
     const response = await updateUserStory(
@@ -747,7 +712,7 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
   }
 
   async function handleUpdateSelectedStoryEstimationStatus(nextStatus) {
-    if (!userId || !selectedStoryId) return false
+    if (!userId || !selectedStoryId || isSubmittingRef.current) return false
 
     if (!canEditSelectedStory) {
       setSaveMessage({ key: 'only_the_story_s_author_can_5', tone: 'error' })
@@ -772,6 +737,9 @@ export function useUserStoryWorkspace(storyFormat = defaultStoryFormat) {
     }
 
     setSelectedStoryEstimationStatus(response.data?.estimation_status ?? nextStatus)
+    if (response.data?.updated_at) {
+      setResult((current) => ({ ...current, updatedAt: response.data.updated_at }))
+    }
     setSaveMessage('story_marked_as_ready_for_estimation')
     await loadRecentStories()
     await loadVersionsByGroup(selectedStoryGroupId)

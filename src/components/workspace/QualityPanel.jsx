@@ -89,7 +89,7 @@ const scoreCriteria = [
   'readiness_for_refinement',
 ]
 
-function ScoreCriteriaDetails() {
+function ScoreCriteriaDetails({ recorded }) {
   const t = useCopy('forge')
   return (
     <details className="quality-score-explainer">
@@ -99,13 +99,13 @@ function ScoreCriteriaDetails() {
       </summary>
 
       <div className="quality-score-explainer__body">
-        <p>{t('the_score_considers_the_story_s')}</p>
+        <p>{t(recorded ? 'generation_score_explanation' : 'legacy_score_explanation')}</p>
 
-        <ul className="quality-score-explainer__list" aria-label={t('criteria_used_to_calculate_the_score')}>
+        {!recorded && <ul className="quality-score-explainer__list" aria-label={t('criteria_used_to_calculate_the_score')}>
           {scoreCriteria.map((criterion) => (
             <li key={criterion}>{t(criterion)}</li>
           ))}
-        </ul>
+        </ul>}
 
         <p className="quality-score-explainer__note">{t('references_invest_a_basic_definition_of')}</p>
       </div>
@@ -208,7 +208,7 @@ function QualityPanel({
         ) : (
           <>
             <section className={`quality-panel__executive-score ${scoreMeta.toneClass}`}>
-              <p className="quality-panel__summary-label">{t('quality')}</p>
+              <p className="quality-panel__summary-label">{t(story.generation_meta?.quality_version ? 'recorded_score' : 'estimated_score')}</p>
               <strong>{scoreMeta.label} · {score}/100</strong>
               <span>{scoreMeta.note}</span>
             </section>
@@ -301,7 +301,7 @@ function QualityPanel({
                 <span>{t('more_formats_and_criteria')}</span>
               </summary>
               <div className="quality-panel__detail-body">
-                <ScoreCriteriaDetails />
+                <ScoreCriteriaDetails recorded={Boolean(story.generation_meta?.quality_version)} />
                 <RailSection
                   icon={<IconDownload />}
                   label={t('copy_formats')}

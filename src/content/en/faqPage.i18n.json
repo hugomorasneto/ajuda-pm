@@ -15,7 +15,7 @@
   "faqPage_o_prodforge_substitui_um_product": "Does ProdForge replace a Product Manager or Product Owner?",
   "faqPage_nao_a_ia_funciona_como": "No. AI acts as a product assistant. It helps organize information and suggest options, while discovery, user conversations, prioritization, scope negotiations, and decisions remain the team's responsibility.",
   "faqPage_como_a_ia_ajuda_na": "How does AI help create user stories?",
-  "faqPage_a_ia_pode_transformar_contexto": "AI can turn a brief into a first draft, suggest acceptance criteria, flag risks and gaps, and offer clearer wording for your team to review. Generated stories are currently in Brazilian Portuguese.",
+  "faqPage_a_ia_pode_transformar_contexto": "AI can turn a brief into a first draft, suggest acceptance criteria, flag risks and gaps, and offer clearer wording for your team to review. New stories follow the language selected in the workspace, English or Brazilian Portuguese.",
   "faqPage_historias_de_usuario": "User stories",
   "faqPage_duvidas_sobre_qualidade_revisao_e": "Questions about quality, review, and the context needed to generate useful artifacts.",
   "faqPage_as_historias_geradas_pela_ia": "Are AI-generated stories ready for development?",
