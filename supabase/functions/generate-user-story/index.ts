@@ -1,3 +1,7 @@
+import {
+  artifactSchema, bilingualInstructions, parseBilingualRequest, qualityVersion, repeatsBase, validateBilingualArtifact,
+} from './bilingual.ts'
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -8,6 +12,9 @@ type GenerationMeta = {
   model_used: string
   quality_score: number
   guardrails_applied: boolean
+  requested_language?: 'en' | 'pt-BR'
+  output_language?: 'en' | 'pt-BR'
+  quality_version?: string
 }
 
 type GenerationResponse = {
@@ -127,6 +134,7 @@ type GenerationStoreResult = {
   code: string
   attempt_id?: string
   story?: Record<string, unknown>
+  base?: Record<string, unknown>
   usage?: Record<string, unknown>
   generation_meta?: GenerationMeta
 }
@@ -138,6 +146,9 @@ const storeErrorStatuses: Record<string, number> = {
   REQUEST_CONFLICT: 409,
   RESERVATION_EXPIRED: 409,
   STORY_REMOVED: 409,
+  BASE_CHANGED: 409,
+  LANGUAGE_MISMATCH: 409,
+  UNSUPPORTED_LANGUAGE: 400,
 }
 
 function storeError(result: GenerationStoreResult) {
@@ -150,6 +161,29 @@ function storeError(result: GenerationStoreResult) {
 function replayStory(result: GenerationStoreResult) {
   const story = result.story ?? {}
   return responseJson({ ...story, story, generation_meta: result.generation_meta })
+}
+
+function bilingualResponse(result: GenerationStoreResult, replayed: boolean) {
+  const story = result.story!
+  return responseJson({
+    schema_version: 2,
+    story,
+    title: story.title,
+    objective: story.objective,
+    user_story: story.user_story,
+    notes: story.generation_notes ?? '',
+    ...Object.fromEntries(['acceptance_criteria', 'business_rules', 'gaps', 'qa_checklist'].map((key) => [
+      key, typeof story[key] === 'string' ? story[key].split('\n').map((item) => item.trim()).filter(Boolean) : [],
+    ])),
+    generation_meta: {
+      ...result.generation_meta,
+      requested_language: story.generation_language,
+      output_language: story.generation_language,
+      quality_score: story.generation_quality_score,
+      quality_version: story.generation_quality_version,
+      replayed,
+    },
+  })
 }
 
 function shouldTryNextModel(status: number, payload: unknown): boolean {
@@ -391,11 +425,17 @@ Deno.serve(async (req) => {
     }
 
     const geminiApiKey = Deno.env.get('GEMINI_API_KEY')
-    const geminiModelRaw = Deno.env.get('GEMINI_MODEL') ?? 'gemini-flash-latest'
+    const configuredModel = Deno.env.get('GEMINI_MODEL')?.trim()
     const fallbackModelsRaw = Deno.env.get('GEMINI_FALLBACK_MODELS') ?? null
 
-    const payload = await req.json().catch(() => ({}))
-    const requestId = asString(payload?.request_id).toLowerCase()
+    const body = await req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return responseJson({ code: 'INVALID_INPUT' }, 400)
+    const isBilingual = 'schema_version' in body || 'output_language' in body || 'input' in body
+    const command = isBilingual ? parseBilingualRequest(body) : null
+    if (command?.error) return responseJson({ code: command.error }, 400)
+    const bilingual = command
+    const payload = bilingual?.input ?? body
+    const requestId = bilingual?.requestId ?? asString(payload?.request_id).toLowerCase()
     const projectId = asString(payload?.project_id).toLowerCase() || null
     const previousVersionId = asString(payload?.previous_version_id).toLowerCase() || null
     const inputContext = asString(payload?.input_context)
@@ -435,15 +475,22 @@ Deno.serve(async (req) => {
 
     let reservation: GenerationStoreResult
     try {
-      reservation = await rpc('reserve_story_generation', {
-        p_fingerprint: await fingerprint(input),
+      const identity = bilingual
+        ? { schema_version: 2, output_language: bilingual.language, input: bilingual.input }
+        : input
+      reservation = await rpc('reserve_story_generation_v2', {
+        p_fingerprint: await fingerprint(identity),
         p_project_id: projectId,
         p_previous_version_id: previousVersionId,
+        p_output_language: bilingual?.language ?? null,
+        p_base_updated_at: bilingual?.input.base_updated_at ?? null,
       })
     } catch {
       return responseJson({ code: 'SAVE_FAILED' }, 503)
     }
-    if (reservation.code === 'SAVED') return replayStory(reservation)
+    if (reservation.code === 'SAVED' && reservation.story) {
+      return bilingual ? bilingualResponse(reservation, true) : replayStory(reservation)
+    }
     if (reservation.code !== 'RESERVED' || !reservation.attempt_id) return storeError(reservation)
 
     const attempt = { p_attempt_id: reservation.attempt_id }
@@ -451,13 +498,18 @@ Deno.serve(async (req) => {
     if (!geminiApiKey) return responseJson({ code: 'PROVIDER_UNAVAILABLE' }, 500)
 
     const candidateModels = [
-      normalizeModelName(geminiModelRaw),
+      normalizeModelName(configuredModel || (bilingual ? 'gemini-3.1-flash-lite' : 'gemini-flash-latest')),
       ...parseModelList(fallbackModelsRaw),
-      'gemini-2.5-flash',
-      'gemini-2.0-flash',
+      ...(bilingual ? [] : ['gemini-2.5-flash', 'gemini-2.0-flash']),
     ].filter((item, index, arr) => item && arr.indexOf(item) === index)
 
-    const prompt = buildPrompt(inputContext, inputRequirements, inputAdjustment)
+    const reference = reservation.base ? { ...reservation.base, ...bilingual?.input.draft_changes } : null
+    const prompt = bilingual ? JSON.stringify({
+      brief: inputContext,
+      requirements: inputRequirements,
+      feedback: inputAdjustment || bilingual.input.regeneration_instruction,
+      base: reference,
+    }) : buildPrompt(inputContext, inputRequirements, inputAdjustment)
     let rawText = ''
     let usedModel = ''
     let success = false
@@ -467,17 +519,21 @@ Deno.serve(async (req) => {
     for (const model of candidateModels) {
       usedModel = model
       const geminiResponse = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiApiKey}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiApiKey },
           signal: providerTimeout,
           body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            ...(bilingual ? {
+              systemInstruction: { parts: [{ text: bilingualInstructions(bilingual.language) }] },
+            } : {}),
             generationConfig: {
               temperature: 0.25,
               topP: 0.9,
               responseMimeType: 'application/json',
+              ...(bilingual ? { responseJsonSchema: artifactSchema } : {}),
             },
           }),
         },
@@ -490,6 +546,7 @@ Deno.serve(async (req) => {
           ?.map((part: { text?: string }) => part?.text ?? '')
           .join('\n')
           .trim() ?? ''
+        usedModel = asString(geminiPayload?.modelVersion) || model
         success = true
         break
       }
@@ -507,15 +564,34 @@ Deno.serve(async (req) => {
     }
 
     if (!rawText) {
-      return responseJson({ error: 'Gemini retornou resposta vazia.' }, 502)
+      return responseJson({ code: bilingual ? 'INVALID_GENERATION' : 'PROVIDER_UNAVAILABLE' }, 502)
     }
 
     const parsed = safeJsonParse(rawText) as Partial<GenerationResponse> | null
-    if (!asString(parsed?.user_story)) {
-      return responseJson({ code: 'PROVIDER_UNAVAILABLE' }, 502)
+    let normalized: GenerationResponse
+    if (bilingual) {
+      const validation = validateBilingualArtifact(parsed, bilingual.language)
+      if (validation.error) return responseJson({ code: validation.error }, 502)
+      if (reference && (inputAdjustment || bilingual.input.regeneration_instruction) &&
+        (repeatsBase(validation.artifact, reference) || repeatsBase(validation.artifact, reservation.base!))) {
+        return responseJson({ code: 'UNCHANGED_REFINEMENT' }, 422)
+      }
+      normalized = {
+        ...validation.artifact,
+        generation_meta: {
+          generated_by: 'gemini',
+          model_used: usedModel,
+          quality_score: validation.qualityScore,
+          guardrails_applied: validation.cleaned,
+          requested_language: bilingual.language,
+          output_language: bilingual.language,
+          quality_version: qualityVersion,
+        },
+      }
+    } else {
+      if (!asString(parsed?.user_story)) return responseJson({ code: 'PROVIDER_UNAVAILABLE' }, 502)
+      normalized = normalizeOutput(parsed, inputContext, inputRequirements, usedModel)
     }
-
-    const normalized = normalizeOutput(parsed, inputContext, inputRequirements, usedModel)
     const toNullableText = (items: string[]) => items.length ? items.join('\n') : null
     const output = {
       ...normalized,
@@ -526,13 +602,15 @@ Deno.serve(async (req) => {
     }
     let saved: GenerationStoreResult
     try {
-      saved = await rpc('save_story_generation', { ...attempt, p_input: input, p_output: output })
+      saved = await rpc('save_story_generation', { ...attempt, p_input: bilingual?.input ?? input, p_output: output })
     } catch {
       return responseJson({ code: 'SAVE_FAILED' }, 503)
     }
     if (saved.code !== 'SAVED' || !saved.story?.id) return storeError(saved)
     releaseReservation = undefined
-    return responseJson({ ...normalized, story: saved.story })
+    return bilingual
+      ? bilingualResponse({ ...saved, generation_meta: normalized.generation_meta }, false)
+      : responseJson({ ...normalized, story: saved.story })
   } catch {
     return responseJson({ code: 'PROVIDER_UNAVAILABLE' }, 502)
   } finally {

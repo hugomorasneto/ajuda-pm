@@ -1,11 +1,19 @@
 # generate-user-story (Supabase Edge Function)
 
+## Contrato da Bancada
+
+Instale a migração `20261212182854_story_generation_language.sql` e publique esta pasta completa antes do frontend. A operação autenticada aceita `schema_version: 2`, um `request_id` UUID, `output_language` igual a `pt-BR` ou `en` e `input` com o contexto, os requisitos e o ajuste. Use o exemplo em [bilingual.test.ts](bilingual.test.ts). O contrato plano v1 continua em português e preserva a identidade de tentativas anteriores.
+
+Refinamentos usam o identificador e o `updated_at` exato da versão anterior. O servidor carrega a base autorizada e aceita ajustes de rascunho no título, na história e nos critérios de aceite. O idioma conhecido é obrigatório. Após timeout, repita o comando com o mesmo identificador. O histórico mostra a última edição autorizada, com a nota e o idioma registrados na geração.
+
+Execute `pwsh -NoProfile -File scripts/test-free-quota-local.ps1` na raiz para testar SQL, Deno e PostgREST com Gemini simulado. Na reversão, restaure primeiro a interface anterior e mantenha a função compatível, a migração e os recibos de cota.
+
 ## Required environment variables
 
 - `GEMINI_API_KEY`: API key for Google Gemini.
-- `GEMINI_MODEL` (optional): model primário. Default: `gemini-flash-latest`.
+- `GEMINI_MODEL` define o modelo primário. O padrão da v2 é `gemini-3.1-flash-lite` e o da v1 é `gemini-flash-latest`. Uma configuração explícita do ambiente prevalece.
 - `GEMINI_FALLBACK_MODELS` (optional): lista separada por vírgula para fallback.
-  Exemplo: `gemini-2.5-flash,gemini-2.0-flash`
+  O contrato v2 só tenta outros modelos se houver alternativas configuradas.
 
 ## Local run
 
@@ -34,6 +42,5 @@ supabase functions serve generate-user-story --no-verify-jwt
 
 ```bash
 supabase secrets set GEMINI_API_KEY=YOUR_KEY
-supabase secrets set GEMINI_MODEL=gemini-flash-latest
-supabase secrets set GEMINI_FALLBACK_MODELS=gemini-2.5-flash,gemini-2.0-flash
+supabase secrets set GEMINI_MODEL=gemini-3.1-flash-lite
 ```

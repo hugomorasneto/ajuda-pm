@@ -47,7 +47,39 @@ globalThis.fetch = async (url, init) => {
   }
   if (new URL(url).hostname === 'generativelanguage.googleapis.com') {
     providerCalls++
-    const prompt = JSON.parse(init.body).contents[0].parts[0].text
+    const providerRequest = JSON.parse(init.body)
+    const prompt = providerRequest.contents[0].parts[0].text
+    if (providerRequest.systemInstruction) {
+      assert.ok(providerRequest.generationConfig.responseJsonSchema)
+      const english = providerRequest.systemInstruction.parts[0].text.includes('in English.')
+      const translated = english && !prompt.includes('WRONG_LANGUAGE')
+      const values = translated ? {
+        title: 'Reschedule a confirmed appointment',
+        objective: 'Retain the original booking until the new time is confirmed.',
+        user_story: 'As a receptionist, I want to reschedule a confirmed appointment, so that the patient can attend.',
+        acceptance_criteria: ['When the new time is available, move the booking.', 'If the new time is taken, keep the original booking.', 'Show the confirmed time to the receptionist.'],
+        qa_checklist: ['When the new time is taken, verify the original booking.', 'Verify the new appointment time after success.', 'Verify that a rejected request keeps the confirmation.'],
+        business_rules: ['Keep the original booking until the new time is confirmed.'],
+        gaps: ['Should the patient receive a notification?'],
+        notes: 'Confirm the wording with the receptionist.',
+      } : {
+        title: 'Reagendar uma consulta confirmada',
+        objective: 'Manter a reserva original até confirmar o novo horário.',
+        user_story: 'Como recepcionista, quero reagendar uma consulta, para que o paciente possa comparecer.',
+        acceptance_criteria: ['Quando o horário estiver disponível, reagendar a consulta.', 'Se o horário estiver ocupado, manter a consulta original.', 'Exibir o horário confirmado.'],
+        qa_checklist: ['Quando houver conflito, verificar a reserva original.', 'Verificar o horário após concluir o reagendamento.', 'Confirmar que a rejeição preserva a consulta anterior.'],
+        business_rules: [],
+        gaps: [],
+        notes: 'Revisar o texto com a recepção.',
+      }
+      if (prompt.includes('COMPETIR_V2')) values.gaps.push('How is a conflict communicated?')
+      if (prompt.includes('NO_CRITERIA')) values.acceptance_criteria = []
+      if (prompt.includes('COMPETIR_V2')) {
+        providerEntered()
+        await new Promise((resolve) => { resumeProvider = resolve })
+      }
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(values) }] } }] })
+    }
     if (sleepProvider && prompt.includes('COMPETIR')) {
       providerEntered()
       await new Promise((resolve) => { resumeProvider = resolve })
@@ -98,6 +130,10 @@ const directInsert = await direct(tokens.get(free), '/user_stories', {
 assert.equal(directInsert.status, 403)
 assert.ok(!(await direct(tokens.get(free), '/rpc/reserve_story_generation', {
   p_user_id: other, p_request_id: crypto.randomUUID(), p_fingerprint: 'test', p_project_id: null, p_previous_version_id: null,
+})).ok)
+assert.ok(!(await direct(tokens.get(free), '/rpc/reserve_story_generation_v2', {
+  p_user_id: pro, p_request_id: crypto.randomUUID(), p_fingerprint: 'test-v2', p_project_id: null,
+  p_previous_version_id: null, p_base_updated_at: null, p_output_language: 'en',
 })).ok)
 assert.equal(providerCalls, 0)
 await generate(free, draft('FAIL_GEMINI'), 502, 'PROVIDER_UNAVAILABLE')
@@ -178,4 +214,96 @@ const activeReservation = await direct(service, '/rpc/reserve_story_generation',
 assert.equal((await activeReservation.json()).code, 'GENERATION_IN_PROGRESS')
 await generate(pro, draft('Independent Pro request'), 200)
 await direct(service, '/rpc/release_story_generation', { p_user_id: pro, p_request_id: pendingId, p_attempt_id: renewedAttempt })
+function bilingualDraft(context, outputLanguage = 'en', fields = {}) {
+  return {
+    schema_version: 2,
+    request_id: crypto.randomUUID(),
+    output_language: outputLanguage,
+    input: {
+      input_context: context,
+      input_requirements: '',
+      input_adjustment: '',
+      regeneration_instruction: null,
+      project_id: null,
+      previous_version_id: null,
+      ...fields,
+    },
+  }
+}
+
+const beforeBilingual = (await usage(pro)).usage_count
+const beforeProvider = providerCalls
+const clinical = bilingualDraft('Reagendar uma consulta confirmada mantendo a reserva original se o horário estiver indisponível.')
+await generate(pro, { ...clinical, output_language: 'EN' }, 400, 'UNSUPPORTED_LANGUAGE')
+await generate(pro, { ...clinical, input_context: 'Ambiguous legacy envelope' }, 400, 'INVALID_INPUT')
+await generate(pro, { ...clinical, schema_version: 3 }, 400, 'INVALID_INPUT')
+await generate(pro, { ...clinical, input: { ...clinical.input, user_id: free } }, 400, 'INVALID_INPUT')
+assert.equal(providerCalls, beforeProvider)
+await generate(pro, bilingualDraft('NO_CRITERIA'), 502, 'INVALID_GENERATION')
+await generate(pro, bilingualDraft('WRONG_LANGUAGE'), 502, 'LANGUAGE_MISMATCH')
+assert.equal((await usage(pro)).usage_count, beforeBilingual)
+
+const english = await generate(pro, clinical, 200)
+assert.equal(english.schema_version, 2)
+assert.equal(english.story.generation_language, 'en')
+assert.match(english.user_story, /^As a receptionist/)
+assert.equal(english.story.generation_notes, english.notes)
+assert.equal(english.story.generation_quality_score, english.generation_meta.quality_score)
+assert.equal(english.generation_meta.quality_version, 'story-v2')
+assert.equal(english.generation_meta.replayed, false)
+assert.equal((await usage(pro)).usage_count, beforeBilingual + 1)
+const afterEnglish = providerCalls
+const englishReplay = await generate(pro, clinical, 200)
+assert.equal(englishReplay.story.id, english.story.id)
+assert.deepEqual(englishReplay.acceptance_criteria, english.acceptance_criteria)
+assert.equal(englishReplay.notes, english.notes)
+assert.equal(englishReplay.generation_meta.replayed, true)
+assert.equal(englishReplay.generation_meta.model_used, english.generation_meta.model_used)
+await generate(pro, { ...clinical, output_language: 'pt-BR' }, 409, 'REQUEST_CONFLICT')
+const refinementFields = {
+  previous_version_id: english.story.id,
+  base_updated_at: english.story.updated_at,
+  input_adjustment: 'Adicione o caso de conflito.',
+  regeneration_instruction: 'Adicione o caso de conflito.',
+}
+await generate(pro, bilingualDraft('Refinar', 'pt-BR', refinementFields), 409, 'LANGUAGE_MISMATCH')
+// Restore capacity after testing the administrative override so the authorization check is reached.
+assert.equal((await direct(service, '/profiles?id=eq.' + other, { forge_limit_override: null }, 'PATCH')).status, 204)
+await generate(other, bilingualDraft('Refinar', 'en', refinementFields), 409, 'TARGET_UNAVAILABLE')
+await generate(pro, draft('Refinar', { previous_version_id: english.story.id }), 409, 'LANGUAGE_MISMATCH')
+assert.equal(providerCalls, afterEnglish)
+
+await generate(pro, bilingualDraft('Refinar', 'en', refinementFields), 422, 'UNCHANGED_REFINEMENT')
+assert.equal((await usage(pro)).usage_count, beforeBilingual + 1)
+const blockedEdit = await direct(tokens.get(pro), '/user_stories?id=eq.' + english.story.id, { generation_language: 'pt-BR' }, 'PATCH')
+assert.equal(blockedEdit.status, 403)
+const crossAccount = await direct(tokens.get(free), '/user_stories?id=eq.' + english.story.id, undefined, 'GET')
+assert.deepEqual(await crossAccount.json(), [])
+const beforeRefine = (await usage(pro)).usage_count
+const pendingRefinement = bilingualDraft('COMPETIR_V2', 'en', refinementFields)
+const refining = new Promise((resolve) => { providerEntered = resolve })
+const pendingReply = generate(pro, pendingRefinement, 409, 'BASE_CHANGED')
+await refining
+await generate(pro, pendingRefinement, 409, 'GENERATION_IN_PROGRESS')
+const parentEdit = await direct(tokens.get(pro), '/user_stories?id=eq.' + english.story.id, { title: 'Edited title' }, 'PATCH')
+assert.equal(parentEdit.status, 204)
+resumeProvider()
+await pendingReply
+assert.equal((await usage(pro)).usage_count, beforeRefine)
+const editedReplay = await generate(pro, clinical, 200)
+assert.equal(editedReplay.title, 'Edited title')
+
+const fresh = await generate(pro, bilingualDraft('Preserve the original booking.', 'pt-BR'), 200)
+assert.match(fresh.user_story, /^Como recepcionista/)
+assert.equal(fresh.story.generation_language, 'pt-BR')
+assert.deepEqual(fresh.business_rules, [])
+const refined = await generate(pro, bilingualDraft('Refinar', 'en', {
+  ...refinementFields, base_updated_at: editedReplay.story.updated_at, draft_changes: { title: 'Draft title' },
+}), 200)
+assert.equal(refined.story.previous_version_id, english.story.id)
+assert.equal(refined.story.regeneration_instruction, refinementFields.regeneration_instruction)
+assert.equal(refined.story.version_number, 2)
+assert.equal(refined.story.generation_language, 'en')
+
+console.log('PASS: bilingual validation, persisted artifact, replay, immutable metadata, account isolation and stale refinement.')
 console.log('PASS: historical usage, authentication and permissions, provider and save failures, concurrency, replay, 10/11, manual edit, deletion, account isolation, regeneration, Pro and administrative override.')
