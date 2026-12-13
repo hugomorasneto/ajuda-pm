@@ -105,6 +105,24 @@ const duration = /\b\d+\s*(?:seconds?|segundos?|minutes?|minutos?|hours?|horas?|
 const origin = /\b(?:recei|receb|emit|emiss|issu|generat|gera[çdr]|cria[çdr]|creat|entreg|deliver|envi|sent|send|dispatch|expedi|começ|in[ií]ci|start|desde|from|after|após|a partir)/iu
 const addedOrigin = /\b(?:seconds?|segundos?|minutes?|minutos?|hours?|horas?|days?|dias?)\s+(?:of|from|after|following|since|da|do|após|desde|a partir d[aeo])\s+(?:(?:its|the|a|o|seu|sua|link)\s+){0,3}(?:recei|receb|emit|emiss|issu|generat|gera[çdr]|cria[çdr]|creat|entreg|deliver|envi|sent|send|dispatch|expedi)/iu
 
+// An expiry window alone does not define its starting event. Shorten only complete,
+// unqualified age expressions for the single stated duration. Leave ambiguous clauses
+// for the validator instead of choosing when the clock starts.
+function expiryNormalizer(source: string) {
+  const windows = source.match(new RegExp(duration.source, 'giu')) ?? []
+  if (windows.length !== 1 || origin.test(source) || !/\b(?:expir|vencid|validade|validity)/iu.test(source)) {
+    return (line: string) => line
+  }
+  const span = windows[0].replace(/\s+/g, '\\s+')
+  const end = '(?=[.,;:!?]|$)'
+  const within = new RegExp('((?:\\bwithin|\\bfor) ' + span + ') (?:of|from|after) (?:issuance|generation|receipt|creation)' + end, 'giu')
+  const expires = new RegExp('\\b(expires?|expired) (' + span + ') after (?:issuance|generation|receipt|creation)' + end, 'giu')
+  const period = new RegExp('((?:\\bjanela de|\\bprazo de|\\bperíodo de|\\bmais de|\\bdentro de) ' + span + ') (?:após a|de|da) (?:emissão|geração|criação)' + end, 'giu')
+  const age = new RegExp('\\b(tenham?) sido (?:emitid|gerad|criad)[oa]s? há (mais de ' + span + ')' + end, 'giu')
+  return (line: string) => line.replace(within, '$1').replace(expires, '$1 after $2')
+    .replace(period, '$1').replace(age, '$1 $2')
+}
+
 function unsupportedCommitments(source: string) {
   return commitments.filter(({ source: signal }) => !signal.test(source))
 }
@@ -163,8 +181,9 @@ export function repeatsBase(artifact: Record<string, string | string[]>, base: R
 export function validateBilingualArtifact(value: unknown, language: StoryLanguage, source?: string) {
   const raw = record(value)
   if (!raw || textKeys.some((key) => typeof raw[key] !== 'string')) return { error: 'INVALID_GENERATION' } as const
+  const normalizeExpiry = expiryNormalizer(source ?? '')
   const texts = Object.fromEntries(textKeys.map((key) => [
-    key, (raw[key] as string).trim(),
+    key, normalizeExpiry((raw[key] as string).trim()),
   ])) as Record<typeof textKeys[number], string>
   const { title, objective, user_story } = texts
   if (!title || title.length > 300 || genericTitle.test(title) || !objective || !user_story ||
@@ -185,6 +204,7 @@ export function validateBilingualArtifact(value: unknown, language: StoryLanguag
     const unique = new Set<string>()
     const optional = key === 'business_rules' || key === 'gaps'
     lists[key] = values.map((item: string) => item.replace(/^(?:[-*]\s+|\d+[.)]\s+)/, '').replace(/[\r\n]+/g, ' ').trim())
+      .map(normalizeExpiry)
       .filter((item: string) => {
         const identity = item.toLowerCase().replace(/[.!?]+$/, '').replace(/\s+/g, ' ')
         if (!identity || unique.has(identity) || generic.test(item)) return false

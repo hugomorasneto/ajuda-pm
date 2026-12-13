@@ -119,3 +119,26 @@ Deno.test('preserves review steps and avoids assigning a clock origin to an unsp
   assert.equal(validateBilingualArtifact({ ...artifact, objective: 'Respond within 48 hours.' }, 'en',
     'Responder em 48 horas.').error, undefined)
 })
+
+Deno.test('shortens unsupported expiry qualifiers only for one matching window and preserves stated origins', () => {
+  const timed = { ...artifact,
+    objective: 'The offer expires 2 days after creation.',
+    acceptance_criteria: [...artifact.acceptance_criteria, 'Use the offer within 2 days of receipt.'],
+  }
+  const normalized = validateBilingualArtifact(timed, 'en', 'The offer expires in 2 days.')
+  assert.equal(normalized.cleaned, true)
+  assert.equal(normalized.artifact?.objective, 'The offer expires after 2 days.')
+  assert.equal(normalized.artifact?.acceptance_criteria.at(-1), 'Use the offer within 2 days.')
+  assert.equal(validateBilingualArtifact(timed, 'en', 'Expires in 3 days.').error, 'INVALID_GENERATION')
+  assert.equal(validateBilingualArtifact(timed, 'en', 'Expires in 2 days or 3 days.').error, 'INVALID_GENERATION')
+  assert.equal(validateBilingualArtifact(timed, 'en', 'Expires 2 days after creation.').cleaned, false)
+  const pt = { ...artifact, title: 'Validade da oferta', objective: 'Usar a oferta dentro do prazo de 4 horas após a emissão.',
+    user_story: 'Como cliente, quero usar a oferta, para receber o desconto.',
+    acceptance_criteria: ['Caso a oferta tenha sido emitida há mais de 4 horas.', 'Recusar a oferta vencida.', 'Usar a oferta válida.'],
+    qa_checklist: ['Verificar a oferta com mais de 4 horas de emissão.', 'Confirmar a validade.', 'Validar o desconto.'],
+  }
+  const result = validateBilingualArtifact(pt, 'pt-BR', 'Oferta vencida em 4 horas.').artifact
+  assert.equal(result?.objective, 'Usar a oferta dentro do prazo de 4 horas.')
+  assert.equal(result?.acceptance_criteria[0], 'Caso a oferta tenha mais de 4 horas.')
+  assert.equal(result?.qa_checklist[0], 'Verificar a oferta com mais de 4 horas.')
+})
