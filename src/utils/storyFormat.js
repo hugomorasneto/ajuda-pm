@@ -14,6 +14,7 @@ const storyStatusKeys = {
 }
 
 export function resolveStoryNotes(story, format = defaultStoryFormat) {
+  if (story.generation_meta?.output_language) return story.notes
   if (story.refinementInstruction) return format('refinement_note', { instruction: story.refinementInstruction })
   if (story.storedStatus) return format('status_note', { status: format(storyStatusKeys[story.storedStatus] ?? 'generated') })
   return story.notes

@@ -41,6 +41,7 @@ function StoryDocument({
   isSavingEdits,
   canEdit,
   onRefineStory,
+  interfaceLanguage = 'pt-BR',
   isRefining = false,
   refineRequestId = 0,
   attentionRequestId = 0,
@@ -51,6 +52,9 @@ function StoryDocument({
   const [editingField, setEditingField] = useState(null)
   const [isRefineOpen, setIsRefineOpen] = useState(false)
   const [refinementText, setRefinementText] = useState('')
+  const [refinementLanguage, setRefinementLanguage] = useState('')
+  const artifactLanguage = result?.generation_meta?.output_language ?? undefined
+  const targetLanguage = artifactLanguage || refinementLanguage || interfaceLanguage
   const [copyStatus, setCopyStatus] = useState('')
   const [copyTarget, setCopyTarget] = useState(null)
   const [openDetail, setOpenDetail] = useState(null)
@@ -128,9 +132,10 @@ function StoryDocument({
 
   async function handleRefinementSubmit(event) {
     event.preventDefault()
-    const refined = await onRefineStory?.(refinementText)
+    const refined = await onRefineStory?.(refinementText, targetLanguage)
     if (refined) {
       setRefinementText('')
+      setRefinementLanguage('')
       setIsRefineOpen(false)
     }
   }
@@ -190,7 +195,7 @@ function StoryDocument({
               <span>{importCopy('edit_title')}</span>
               <input autoFocus value={editDraft.title} onChange={(event) => onEditDraftChange('title', event.target.value)} />
             </label>
-          ) : <h2>{titleValue}</h2>}
+          ) : <h2 lang={artifactLanguage}>{titleValue}</h2>}
           {source && canEdit ? (
             <button type="button" className="btn btn-ghost btn-small"
               onClick={() => setEditingField((field) => field === 'title' ? null : 'title')}>
@@ -251,6 +256,7 @@ function StoryDocument({
           {copyStatus ? <p className="copy-message">{t(copyStatus)}</p> : null}
           {compactSaveMessage ? (
             <p
+              role={saveMessage?.tone === 'error' ? 'alert' : 'status'}
               className={`save-message ${saveMessage?.tone === 'error' ? 'save-message-error' : 'save-message-success'}`}
             >
               {compactSaveMessage}
@@ -270,6 +276,7 @@ function StoryDocument({
           <label className="sr-only" htmlFor="story-refinement-feedback">{t('changes_to_make_in_this_refinement')}</label>
           <textarea
             id="story-refinement-feedback"
+            maxLength={2000}
             value={refinementText}
             onChange={(event) => setRefinementText(event.target.value)}
             placeholder={t('for_example_make_the_criteria_more')}
@@ -291,6 +298,21 @@ function StoryDocument({
             ))}
           </div>
 
+          {!artifactLanguage ? (
+            <label>
+              <span>{t('generation_output_language')}</span>
+              <select
+                value={targetLanguage}
+                disabled={isRefining}
+                onChange={(event) => setRefinementLanguage(event.target.value)}
+              >
+                <option value="pt-BR" lang="pt-BR">{t('generation_option_portuguese')}</option>
+                <option value="en" lang="en">{t('generation_option_english')}</option>
+              </select>
+            </label>
+          ) : artifactLanguage !== interfaceLanguage ? (
+            <p>{t(artifactLanguage === 'en' ? 'generation_keeps_english' : 'generation_keeps_portuguese')}</p>
+          ) : null}
           <div className="story-document__refine-actions">
             <button
               type="submit"
@@ -317,7 +339,7 @@ function StoryDocument({
         <div className="story-document__primary-stack">
           {!source || result.objective ? (
             <StorySection eyebrow={t('goal')} title={t('what_should_this_version_solve')}>
-              <p className={source ? 'story-document__import-text' : undefined}>{result.objective}</p>
+              <p lang={artifactLanguage} className={source ? 'story-document__import-text' : undefined}>{result.objective}</p>
             </StorySection>
           ) : null}
 
@@ -335,7 +357,7 @@ function StoryDocument({
                 onChange={(event) => onEditDraftChange('user_story', event.target.value)}
               />
             ) : (
-              <p className={`story-document__highlight${source ? ' story-document__import-text' : ''}`}>{userStoryValue}</p>
+              <p lang={artifactLanguage} className={`story-document__highlight${source ? ' story-document__import-text' : ''}`}>{userStoryValue}</p>
             )}
           </StorySection>
 
@@ -360,7 +382,7 @@ function StoryDocument({
             ) : source ? (
               <p className="story-document__import-text">{criteriaValue.join('\n') || importCopy('no_criteria')}</p>
             ) : (
-              <ol className="story-document__ordered-list">
+              <ol className="story-document__ordered-list" lang={artifactLanguage}>
                 {criteriaValue.map((criterion) => (
                   <li key={criterion}>{criterion}</li>
                 ))}
@@ -401,7 +423,7 @@ function StoryDocument({
               <em>{result.gaps.length > 0 ? t('points', { p1: result.gaps.length }) : t('no_critical_gaps')}</em>
             </summary>
             {result.gaps.length > 0 ? (
-              <ul className="story-document__list">
+              <ul className="story-document__list" lang={artifactLanguage}>
                 {result.gaps.map((gap) => (
                   <li key={gap}>{gap}</li>
                 ))}
@@ -427,7 +449,7 @@ function StoryDocument({
               <em>{result.qa_checklist.length > 0 ? t('items', { p1: result.qa_checklist.length }) : t('not_provided')}</em>
             </summary>
             {result.qa_checklist.length > 0 ? (
-              <ul className="story-document__list">
+              <ul className="story-document__list" lang={artifactLanguage}>
                 {result.qa_checklist.map((item) => (
                   <li key={item}>{item}</li>
                 ))}
@@ -455,13 +477,13 @@ function StoryDocument({
             {source && result.business_rules.length > 0 ? (
               <p className="story-document__import-text">{result.business_rules.join('\n')}</p>
             ) : result.business_rules.length > 0 ? (
-              <ul className="story-document__list">
+              <ul className="story-document__list" lang={artifactLanguage}>
                 {result.business_rules.map((rule) => (
                   <li key={rule}>{rule}</li>
                 ))}
               </ul>
             ) : null}
-            {notes ? <p>{notes}</p> : null}
+            {notes ? <p lang={artifactLanguage}>{notes}</p> : null}
           </details>
 
           {hasOriginalContext ? (

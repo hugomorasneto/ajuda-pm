@@ -55,7 +55,7 @@ insert into auth.users values
 ('aa000000-0000-0000-0000-000000000002', 'other@example.test'),
 ('aa000000-0000-0000-0000-000000000003', 'pro@example.test');
 insert into public.user_stories (user_id, input_context, input_requirements, title, user_story, created_at, status)
-select 'aa000000-0000-0000-0000-000000000001', 'Contexto', '', 'História existente', 'História', '2024-01-01', 'reviewed'
+select 'aa000000-0000-0000-0000-000000000001', 'Contexto', '', U&'Hist\00F3ria existente', 'História', '2024-01-01', 'reviewed'
 from generate_series(1, 9);
 update public.profiles set plan = 'premium' where email = 'pro@example.test';
 insert into public.projects (id, owner_id, name)
@@ -70,8 +70,9 @@ create trigger quota_test_reject_save before insert on public.user_stories
 for each row execute function public.quota_test_reject_save();
 '@
   $migration = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $repoRoot 'supabase/migrations/20261117171616_free_lifetime_story_generation_quota.sql')
+  $languageMigration = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $repoRoot 'supabase/migrations/20261212182854_story_generation_language.sql')
   $sqlTests = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $repoRoot 'supabase/tests/free-story-quota.sql')
-  @($bootstrap, $schema, $fixtures, $migration, $sqlTests) -join "`n" |
+  @($bootstrap, $schema, $fixtures, $migration, $languageMigration, $sqlTests) -join "`n" |
     & docker exec -i $database psql -X -q -U postgres -v ON_ERROR_STOP=1
   if ($LASTEXITCODE -ne 0) { throw 'Local schema or SQL regression tests failed' }
 
@@ -90,6 +91,8 @@ for each row execute function public.quota_test_reject_save();
   $ownedContainers += $rest
   Invoke-Docker run --rm --network $network --volume "${repoRoot}:/workspace:ro" denoland/deno:2.6.9 `
     deno check /workspace/supabase/functions/generate-user-story/index.ts
+  Invoke-Docker run --rm --network none --volume "${repoRoot}:/workspace:ro" denoland/deno:2.6.9 `
+    deno test /workspace/supabase/functions/generate-user-story/bilingual.test.ts
   Invoke-Docker run --rm --network $network --volume "${repoRoot}:/workspace:ro" denoland/deno:2.6.9 `
     deno run --allow-env --allow-net="${rest}:3000" /workspace/supabase/tests/free-story-quota.integration.mjs
   Write-Output 'PASS: local quota migration, SQL regressions and Edge/PostgREST integration'

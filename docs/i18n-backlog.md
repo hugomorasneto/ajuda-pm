@@ -31,7 +31,7 @@ Estas propostas não reabrem a internacionalização entregue, não têm impleme
 
 | ID local | Proposta | Estado e decisão necessária | Critério para uma futura entrega |
 | --- | --- | --- | --- |
-| FUT-I18N-01 | Idioma próprio para resultados gerados por IA | Aguardando decisão de produto e priorização. Hoje histórias, critérios de aceite e diagnósticos continuam em pt-BR, mesmo com interface em inglês. | Definir seleção e padrão do idioma do resultado, abrangência de histórias/diagnósticos/exportações, persistência e testes; preservar conteúdo existente, cota, idempotência e autorização no servidor. Não traduzir o histórico automaticamente. |
+| FUT-I18N-01 | Idioma dos resultados de IA | Histórias em homologação. Diagnósticos de projeto ficam para uma segunda entrega. | A Bancada usa o idioma do clique. O refinamento preserva a língua registrada por versão e permite escolher a de uma versão antiga. [Contrato, testes e ordem de implantação](../supabase/functions/generate-user-story/README.md). |
 | FUT-I18N-02 | Ampliar a comprovação externa dos e-mails | Reforço opcional, não executado nas rodadas registradas. Definir modelos, clientes e caixas de QA autorizadas. | Conferir os demais modelos no novo SMTP e a renderização em Outlook/Apple Mail, nos dois idiomas, preservando contas e respeitando limites. Os seis modelos já têm cobertura local; confirmação no novo SMTP, link de acesso no transporte anterior e convites da Roda tiveram recebimentos reais. |
 
 Consolidar a documentação deixou de ser proposta futura e foi atendido nesta atualização. Revisões editoriais/legais posteriores seguem o versionamento legal existente; não há nova aprovação de redação pendente registrada para o escopo encerrado.

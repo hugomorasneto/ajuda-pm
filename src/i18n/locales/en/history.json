@@ -1,4 +1,6 @@
 {
+  "business_rule_count_one": "rule",
+  "business_rule_count_other": "rules",
   "today": "Today",
   "7_days": "7 days",
   "30_days": "30 days",
@@ -190,6 +192,8 @@
   "full_inspection_and_context": "Full inspection and context",
   "inspection_summary": "Inspection summary",
   "quality_2": "quality",
+  "recorded_score": "Score at generation",
+  "estimated_score": "Local estimate",
   "artifact_quality": "Artifact quality",
   "points_to_review": "Points to review",
   "this_version_has_no_identified_critical": "This version has no identified critical gaps.",

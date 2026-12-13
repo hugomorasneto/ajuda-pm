@@ -41,6 +41,6 @@ export function getScoreMeta(score, t = defaultStoryFormat) {
 }
 
 export function getResolvedQualityScore(story) {
-  const providedScore = Number(story?.generation_meta?.quality_score)
-  return Number.isFinite(providedScore) && providedScore > 0 ? providedScore : getFallbackScore(story)
+  const providedScore = story?.generation_meta?.quality_score
+  return Number.isFinite(providedScore) ? providedScore : getFallbackScore(story)
 }

@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabaseClient'
+import { mapStoryArtifact } from '../utils/storyArtifact'
 
 const GENERATION_TIMEOUT_MS = 55000
 
@@ -10,35 +11,12 @@ const serverErrorCodes = new Set([
   'REQUEST_CONFLICT',
   'RESERVATION_EXPIRED',
   'STORY_REMOVED',
+  'BASE_CHANGED',
+  'INVALID_GENERATION',
+  'UNCHANGED_REFINEMENT',
+  'LANGUAGE_MISMATCH',
+  'UNSUPPORTED_LANGUAGE',
 ])
-
-function withFallbackArray(value, fallbackItems) {
-  if (Array.isArray(value)) {
-    const cleaned = value.map((item) => String(item).trim()).filter(Boolean)
-    return cleaned.length > 0 ? cleaned : fallbackItems
-  }
-
-  if (typeof value === 'string') {
-    const cleaned = value
-      .split('\n')
-      .map((item) => item.trim())
-      .filter(Boolean)
-    return cleaned.length > 0 ? cleaned : fallbackItems
-  }
-
-  return fallbackItems
-}
-
-function withFallbackString(value, fallbackValue) {
-  const cleaned = typeof value === 'string' ? value.trim() : ''
-  return cleaned || fallbackValue
-}
-
-function withFallbackNumber(value, fallbackValue) {
-  const parsed = Number(value)
-  if (Number.isFinite(parsed)) return parsed
-  return fallbackValue
-}
 
 function createGenerationError(code, message, details = {}) {
   const error = new Error(message)
@@ -91,54 +69,12 @@ function mapGenerationHttpError(response, payload) {
   )
 }
 
-export function normalizeUserStoryGeneration(rawResult) {
-  const safe = rawResult ?? {}
-
-  const normalized = {
-    title: withFallbackString(safe.title, 'Primeira versão forjada'),
-    objective: withFallbackString(
-      safe.objective,
-      'Definir objetivo claro para orientar execução e validação do time.',
-    ),
-    user_story: withFallbackString(
-      safe.user_story,
-      'Como usuário, quero resolver o problema descrito para alcançar o resultado esperado.',
-    ),
-    acceptance_criteria: withFallbackArray(safe.acceptance_criteria, [
-      'A história deixa claro o usuário e o valor esperado.',
-      'Existe ao menos um critério objetivo para validação.',
-      'O time consegue verificar o resultado em cenário real.',
-    ]),
-    notes: withFallbackString(
-      safe.notes,
-      'Primeira versão normalizada e pronta para inspeção.',
-    ),
-    business_rules: withFallbackArray(safe.business_rules, []),
-    gaps: withFallbackArray(safe.gaps, []),
-    qa_checklist: withFallbackArray(safe.qa_checklist, [
-      'Validar critérios de aceite em cenário positivo e negativo.',
-      'Confirmar rastreabilidade da regra implementada.',
-      'Revisar consistência do comportamento para usuário final.',
-    ]),
-  }
-
-  return {
-    ...normalized,
-    generation_meta: {
-      generated_by: safe?.generation_meta?.generated_by ?? 'gemini',
-      model_used: safe?.generation_meta?.model_used ?? null,
-      quality_score: withFallbackNumber(safe?.generation_meta?.quality_score, 0),
-      guardrails_applied: Boolean(safe?.generation_meta?.guardrails_applied),
-    },
-  }
-}
-
 export async function getStoryGenerationUsage() {
   const { data, error } = await supabase.rpc('get_story_generation_usage')
   return error ? null : data
 }
 
-export async function generateUserStory(input) {
+export async function generateUserStory(input, expectedUserId) {
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
   const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY
 
@@ -148,7 +84,7 @@ export async function generateUserStory(input) {
 
   const { data } = await supabase.auth.getSession()
   const accessToken = data?.session?.access_token
-  if (!accessToken) {
+  if (!accessToken || data.session.user?.id !== expectedUserId) {
     throw createGenerationError(
       'AUTH_REQUIRED',
       'Sua sessão expirou. Entre novamente para continuar.',
@@ -179,7 +115,13 @@ export async function generateUserStory(input) {
       throw createGenerationError('SAVE_FAILED', 'A geração não retornou uma versão salva.')
     }
 
-    return { generated: normalizeUserStoryGeneration(payload), story: payload.story }
+    if (payload.story.user_id !== expectedUserId || payload.schema_version !== 2 ||
+        payload.generation_meta?.output_language !== input.output_language ||
+        payload.story?.generation_language !== input.output_language) {
+      throw createGenerationError('GENERATION_PROTOCOL', 'O gerador retornou uma versão incompatível.')
+    }
+
+    return { generated: mapStoryArtifact(payload.story), story: payload.story }
   } catch (error) {
     if (error?.name === 'AbortError') {
       throw createGenerationError(

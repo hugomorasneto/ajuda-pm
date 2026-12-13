@@ -1,7 +1,7 @@
 import { supabase } from '../lib/supabaseClient'
 
 const baseStoryColumns =
-  'id, user_id, project_id, estimation_status, story_group_id, version_number, previous_version_id, regeneration_instruction, title, created_at, input_context, input_requirements, objective, user_story, acceptance_criteria, business_rules, gaps, qa_checklist, status, updated_at, import_source'
+  'id, user_id, project_id, estimation_status, story_group_id, version_number, previous_version_id, regeneration_instruction, title, created_at, input_context, input_requirements, objective, user_story, acceptance_criteria, business_rules, gaps, qa_checklist, status, updated_at, import_source, generation_language, generation_notes, generation_quality_score, generation_quality_version'
 
 export async function updateUserStory(id, data, userId, { expectedUpdatedAt, expectedFields } = {}) {
   try {

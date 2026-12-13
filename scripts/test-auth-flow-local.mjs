@@ -112,6 +112,8 @@ try {
       'migrations/20261203054707_planning_poker_story_presentation.sql',
       'migrations/20261203060653_planning_poker_extend_round.sql',
       'migrations/20261203072744_planning_poker_warmup_questions.sql',
+      'migrations/20261203124959_guard_story_edits.sql',
+      'migrations/20261212182854_story_generation_language.sql',
     ]) {
       try {
         sql(readFileSync(resolve(root, 'supabase', file), 'utf8'))

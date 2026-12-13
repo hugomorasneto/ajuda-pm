@@ -1075,6 +1075,64 @@ test('Bancada preserva o rascunho quando a versão aberta mudou em outra aba', a
   }])
 })
 
+for (const knownLanguage of ['en', null]) {
+  test('Bancada refina no idioma ' + (knownLanguage || 'escolhido para legado'), async ({ page, context }) => {
+    const updatedAt = '2026-06-23T14:10:00.123456+00:00'
+    const original = savedStory({
+      updated_at: updatedAt,
+      generation_language: knownLanguage,
+      user_story: knownLanguage ? 'As a customer, I want to recover access, so that I can sign in.' : forgeFixture.user_story,
+    })
+    await mockStoryTraffic(context, [original])
+    const requests = []
+    await context.route('http://127.0.0.1:54321/functions/v1/generate-user-story', async (route) => {
+      requests.push(route.request().postDataJSON())
+      return route.fulfill({ status: 409, json: { code: 'BASE_CHANGED' } })
+    })
+    await page.goto('/tool?storyId=story-2&lang=pt-BR')
+    await expect(page.locator('.story-document__highlight')).toHaveText(original.user_story)
+    await page.locator('.story-document__header-actions').getByRole('button', { name: 'Refinar story' }).click()
+    const target = page.getByRole('combobox', { name: 'Idioma do refinamento' })
+    if (knownLanguage) {
+      await expect(target).toHaveCount(0)
+      await expect(page.getByText('A versão refinada continuará em inglês.')).toBeVisible()
+    } else {
+      await expect(target).toHaveValue('pt-BR')
+      await target.selectOption('en')
+    }
+    const instruction = 'Especifique o prazo de recuperação.'
+    await page.locator('#story-refinement-feedback').fill(instruction)
+    await page.getByRole('button', { name: 'Gerar versão refinada' }).click()
+    await expect.poll(() => requests.length).toBe(1)
+    expect(requests[0]).toMatchObject({
+      schema_version: 2, output_language: 'en',
+      input: { previous_version_id: original.id, base_updated_at: updatedAt, project_id: original.project_id,
+        regeneration_instruction: instruction, input_adjustment: instruction, draft_changes: {} },
+    })
+    await expect(page.getByText(/Esta versão foi alterada/).first()).toBeVisible()
+    await expect(page.locator('#story-refinement-feedback')).toHaveValue(instruction)
+  })
+}
+
+test('Bancada repete a tentativa com o mesmo idioma e identificador após falha de rede', async ({ page, context }) => {
+  await mockStoryTraffic(context)
+  const requests = []
+  await context.route('http://127.0.0.1:54321/functions/v1/generate-user-story', async (route) => {
+    requests.push(route.request().postDataJSON())
+    return route.abort('failed')
+  })
+  await page.goto('/tool?lang=pt-BR')
+  await page.locator('#workspace-context').fill('Reagendar uma consulta.')
+  await page.getByRole('button', { name: 'Forjar primeira versão' }).click()
+  await expect.poll(() => requests.length).toBe(1)
+  await page.getByRole('combobox', { name: 'Idioma' }).selectOption('en')
+  await showForgeTab(page, 'Artifact')
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect.poll(() => requests.length).toBe(2)
+  expect(requests[0].output_language).toBe('pt-BR')
+  expect(requests[1]).toEqual(requests[0])
+})
+
 test('Bancada troca idioma durante geração, traduz erro e grava apenas a ação explícita', async ({ page, context }, testInfo) => {
   test.setTimeout(45_000)
   page.setDefaultTimeout(8000)
@@ -1095,10 +1153,18 @@ test('Bancada troca idioma durante geração, traduz erro e grava apenas a açã
     } })
     const story = savedStory({
       id: 'generated-1', story_group_id: 'generated-group', version_number: 1,
-      previous_version_id: null, input_context: payloads[1].input_context,
+      previous_version_id: null, input_context: payloads[1].input.input_context,
+      title: 'Recover account access',
+      objective: 'Help customers recover access.',
+      user_story: 'As a customer, I want to recover access, so that I can use my account.',
+      acceptance_criteria: 'Send a link to the registered address.\nReject expired links.\nKeep existing account data.',
+      generation_language: 'en',
+      generation_quality_score: 83,
+      generation_quality_version: 'story-v2',
+      generation_notes: 'Confirm the recovery window with the support team.',
     })
     traffic.records.unshift(story)
-    return route.fulfill({ json: { ...forgeFixture, story } })
+    return route.fulfill({ json: { schema_version: 2, story, generation_meta: { output_language: 'en' } } })
   })
 
   await page.goto('/tool?projectId=project-a&ref=teste%20local&lang=pt-BR#main-content')
@@ -1110,7 +1176,6 @@ test('Bancada troca idioma durante geração, traduz erro e grava apenas a açã
   expect(appliedTemplate).toContain('Usuários não conseguem')
   await page.getByRole('combobox', { name: 'Idioma' }).selectOption('en')
   await expect(page).toHaveURL('/tool?projectId=project-a&ref=teste%20local&lang=en#main-content')
-  await expect(page.getByText('Story generation is currently in Brazilian Portuguese.')).toBeVisible()
   await expect(brief).toHaveValue(appliedTemplate)
   await expect(page.getByRole('button', { name: 'Password recovery' })).toBeVisible()
   await page.getByRole('combobox', { name: 'Language' }).selectOption('pt-BR')
@@ -1133,17 +1198,21 @@ test('Bancada troca idioma durante geração, traduz erro e grava apenas a açã
   releases[1]()
   await expect.poll(() => traffic.records.length).toBe(10)
   await showForgeTab(page, 'Artefato')
-  await expect(page.getByRole('heading', { name: forgeFixture.title })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Recover account access' })).toHaveAttribute('lang', 'en')
   await page.getByRole('combobox', { name: 'Idioma' }).selectOption('en')
   await expect(page.getByText('First version saved · inspection 83/100')).toBeVisible()
-  await expect(page.locator('.story-document')).toContainText(forgeFixture.user_story)
-  await expect(page.locator('.story-document')).toContainText(forgeFixture.acceptance_criteria[0])
+  await expect(page.locator('.story-document')).toContainText('As a customer, I want to recover access')
+  await expect(page.locator('.story-document')).toContainText('Send a link to the registered address.')
   expect(payloads).toHaveLength(2)
+  expect(payloads[0].output_language).toBe('pt-BR')
   expect(payloads[1]).toEqual({
-    input_context: original, input_requirements: expect.any(String), input_adjustment: '',
-    request_id: payloads[0].request_id, regeneration_instruction: null,
-    project_id: 'project-a', previous_version_id: null,
+    schema_version: 2, output_language: 'en', request_id: expect.any(String),
+    input: {
+      input_context: original, input_requirements: expect.any(String), input_adjustment: '',
+      regeneration_instruction: null, project_id: 'project-a', previous_version_id: null,
+    },
   })
+  expect(payloads[1].request_id).not.toBe(payloads[0].request_id)
   expect(payloads[1].request_id).toMatch(/^[a-f0-9-]{36}$/)
   await page.locator('.story-document').getByRole('button', { name: 'Edit', exact: true }).first().click()
   await page.getByRole('textbox', { name: 'Edit user story' }).fill('Rascunho manual em português.')

@@ -2,14 +2,14 @@ import { useCopy, useLanguage } from '../i18n/context'
 import { localizeHref } from '../i18n/routes'
 import Link from '../i18n/LocalizedLink'
 import { resolveStoryNotes } from '../utils/storyFormat'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
 import VersionDiffSummary from '../components/workspace/VersionDiffSummary'
 import VersionTimeline from '../components/workspace/VersionTimeline'
 import { getResolvedQualityScore, getScoreMeta } from '../components/workspace/qualityScoreUtils'
-import { formatDateTime, parseTextList } from '../hooks/useUserStoryWorkspace'
+import { formatDateTime } from '../hooks/useUserStoryWorkspace'
 import { useAuth } from '../hooks/useAuth'
-import { mapImportedStory } from '../utils/importedStory'
+import { mapStoryArtifact } from '../utils/storyArtifact'
 import {
   getUserStoryById,
   listStoryHistoryGroups,
@@ -169,22 +169,7 @@ function buildSinceIso(period) {
   return null
 }
 
-function mapStoryRowToResult(story) {
-  if (!story) return null
-  if (story.import_source || story.imported) return mapImportedStory(story)
 
-  return {
-    title: story.title,
-    objective: story.objective || '-',
-    user_story: story.user_story,
-    acceptance_criteria: parseTextList(story.acceptance_criteria),
-    business_rules: parseTextList(story.business_rules),
-    gaps: parseTextList(story.gaps),
-    qa_checklist: parseTextList(story.qa_checklist),
-    storedStatus: story.status ?? 'generated',
-    refinementInstruction: story.regeneration_instruction,
-  }
-}
 
 function getVisibleRange({ page, pageSize, totalCount, itemCount }, formatNumber) {
   if (totalCount === 0) return '0-0'
@@ -323,6 +308,7 @@ function HistoryPage() {
   const [totalPages, setTotalPages] = useState(0)
   const [isLoading, setIsLoading] = useState(false)
   const [loadError, setLoadError] = useState('')
+  const selectionId = useRef(0)
   const [selectedStory, setSelectedStory] = useState(null)
   const [versions, setVersions] = useState([])
   const [isLoadingVersions, setIsLoadingVersions] = useState(false)
@@ -336,7 +322,8 @@ function HistoryPage() {
   const [isProjectAssignmentOpen, setIsProjectAssignmentOpen] = useState(false)
   const [deliveryFormat, setDeliveryFormat] = useState('markdown')
 
-  const selectedResult = useMemo(() => mapStoryRowToResult(selectedStory), [selectedStory])
+  const selectedResult = useMemo(() => mapStoryArtifact(selectedStory), [selectedStory])
+  const artifactLanguage = selectedResult?.generation_meta?.output_language ?? undefined
   const selectedNotes = selectedResult ? resolveStoryNotes(selectedResult, storyFormat) : null
   const deliveryPreviewText = useMemo(
     () => buildDeliveryText(selectedResult, deliveryFormat, storyFormat),
@@ -377,7 +364,9 @@ function HistoryPage() {
     async (story) => {
       if (!story || !userId) return
 
+      const requestId = ++selectionId.current
       setSelectedStory(story)
+      setVersions([])
       setCopyMessage('')
       setProjectAssignmentMessage('')
       setEstimationActionMessage('')
@@ -389,11 +378,16 @@ function HistoryPage() {
         limit: 50,
       })
 
-      if (response.success) {
-        setVersions(response.data ?? [])
-      } else {
-        setVersions([])
+      if (requestId !== selectionId.current) return
+      const rows = response.success ? response.data ?? [] : []
+      let detail = rows.find((row) => row.id === story.id)
+      if (!detail) {
+        const loaded = await getUserStoryById(story.id, userId)
+        if (requestId !== selectionId.current) return
+        detail = loaded.data
       }
+      setVersions(rows)
+      if (detail) setSelectedStory((current) => current === story ? detail : current)
 
       setIsLoadingVersions(false)
     },
@@ -481,6 +475,8 @@ function HistoryPage() {
         if (nextItems.length > 0) {
           await selectStory(nextItems[0])
         } else {
+          selectionId.current++
+          setIsLoadingVersions(false)
           setSelectedStory(null)
           setVersions([])
         }
@@ -513,6 +509,7 @@ function HistoryPage() {
   async function handleSelectVersion(storyId) {
     if (!userId) return
 
+    const requestId = ++selectionId.current
     const version = versions.find((item) => item.id === storyId)
     if (version) {
       setSelectedStory(version)
@@ -523,7 +520,7 @@ function HistoryPage() {
     }
 
     const response = await getUserStoryById(storyId, userId)
-    if (response.success && response.data) {
+    if (requestId === selectionId.current && response.success && response.data) {
       setSelectedStory(response.data)
       setCopyMessage('')
       setProjectAssignmentMessage('')
@@ -1526,13 +1523,13 @@ function HistoryPage() {
                   <section>
                     <p className="history-page__eyebrow">{t('goal')}</p>
                     <h3>{t('what_this_artifact_solves')}</h3>
-                    <p>{selectedResult.objective}</p>
+                    <p lang={artifactLanguage}>{selectedResult.objective}</p>
                   </section>
 
                   <section className="history-preview__story">
                     <p className="history-page__eyebrow">{t('user_story')}</p>
                     <h3>{t('main_statement')}</h3>
-                    <p className={isSelectedStoryImported ? 'history-preview__import-text' : undefined}>{selectedResult.user_story}</p>
+                    <p lang={artifactLanguage} className={isSelectedStoryImported ? 'history-preview__import-text' : undefined}>{selectedResult.user_story}</p>
                   </section>
 
                   <section>
@@ -1545,7 +1542,7 @@ function HistoryPage() {
                         ) : (
                           <ol className="history-preview__criteria">
                             {previewCriteria.map((criterion) => (
-                              <li key={criterion}>{criterion}</li>
+                              <li key={criterion} lang={artifactLanguage}>{criterion}</li>
                             ))}
                           </ol>
                         )}
@@ -1719,7 +1716,7 @@ function HistoryPage() {
                       </span>
                       <span>
                         <strong>{selectedResult.business_rules.length}</strong>
-                        {selectedResult.business_rules.length === 1 ? 'regra' : 'regras'}
+                        {t('business_rule_count', { count: selectedResult.business_rules.length })}
                       </span>
                       <span>
                         <strong>{selectedResult.qa_checklist.length}</strong>
@@ -1728,7 +1725,7 @@ function HistoryPage() {
                     </div>
 
                     <section className="history-inspection__score">
-                      <p className="history-page__eyebrow">{t('artifact_quality')}</p>
+                      <p className="history-page__eyebrow">{t(selectedResult.generation_meta?.quality_version ? 'recorded_score' : 'estimated_score')}</p>
                       <strong>{qualityScore}/100</strong>
                       <span>{qualityMeta.label}</span>
                       <p>{qualityMeta.note}</p>
@@ -1739,7 +1736,7 @@ function HistoryPage() {
                       {selectedResult.gaps.length > 0 ? (
                         <ul>
                           {selectedResult.gaps.map((gap) => (
-                            <li key={gap}>{gap}</li>
+                            <li key={gap} lang={artifactLanguage}>{gap}</li>
                           ))}
                         </ul>
                       ) : (
@@ -1752,7 +1749,7 @@ function HistoryPage() {
                       {selectedResult.qa_checklist.length > 0 ? (
                         <ul>
                           {selectedResult.qa_checklist.map((item) => (
-                            <li key={item}>{item}</li>
+                            <li key={item} lang={artifactLanguage}>{item}</li>
                           ))}
                         </ul>
                       ) : (
@@ -1765,11 +1762,11 @@ function HistoryPage() {
                       {selectedResult.business_rules.length > 0 ? (
                         <ul>
                           {selectedResult.business_rules.map((rule) => (
-                            <li key={rule}>{rule}</li>
+                            <li key={rule} lang={artifactLanguage}>{rule}</li>
                           ))}
                         </ul>
                       ) : null}
-                      {selectedNotes ? <p>{selectedNotes}</p> : null}
+                      {selectedNotes ? <p lang={artifactLanguage}>{selectedNotes}</p> : null}
                     </section>
 
                     <section className="history-inspection__context">

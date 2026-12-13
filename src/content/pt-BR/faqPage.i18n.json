@@ -15,7 +15,7 @@
   "faqPage_o_prodforge_substitui_um_product": "O ProdForge substitui um Product Manager ou Product Owner?",
   "faqPage_nao_a_ia_funciona_como": "Não. A IA funciona como copilota de produto. Ela ajuda a organizar informações e sugerir caminhos, mas não substitui discovery, contato com usuários, priorização, negociação de escopo ou decisão humana.",
   "faqPage_como_a_ia_ajuda_na": "Como a IA ajuda na criação de histórias de usuário?",
-  "faqPage_a_ia_pode_transformar_contexto": "A IA pode transformar contexto em uma estrutura inicial de história, sugerir critérios de aceite, levantar riscos, apontar lacunas e propor melhorias de clareza para facilitar a revisão com produto, Dev e QA.",
+  "faqPage_a_ia_pode_transformar_contexto": "A IA pode transformar contexto em uma estrutura inicial de história, sugerir critérios de aceite, levantar riscos, apontar lacunas e propor melhorias de clareza para facilitar a revisão com produto, Dev e QA. Novas histórias seguem o idioma selecionado na Bancada, português do Brasil ou inglês.",
   "faqPage_historias_de_usuario": "Histórias de usuário",
   "faqPage_duvidas_sobre_qualidade_revisao_e": "Dúvidas sobre qualidade, revisão e informações necessárias para gerar bons artefatos.",
   "faqPage_as_historias_geradas_pela_ia": "As histórias geradas pela IA já estão prontas para desenvolvimento?",

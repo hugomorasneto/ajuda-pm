@@ -157,7 +157,7 @@ function ToolPage() {
     selectedStoryProjectId,
     validationErrors,
     workspaceError,
-  } = useUserStoryWorkspace(storyFormat)
+  } = useUserStoryWorkspace(storyFormat, language)
 
   const loadProjects = useCallback(async () => {
     if (!userId) return
@@ -206,12 +206,13 @@ function ToolPage() {
   }, [projectIdFromQuery, projects, selectedStoryId])
 
   useEffect(() => {
-    if (!storyIdFromQuery || !userId || loadedQueryStoryIdRef.current === storyIdFromQuery) return
+    if (!storyIdFromQuery || !userId || isSubmitting || isSavingEdits ||
+        loadedQueryStoryIdRef.current === storyIdFromQuery) return
 
     loadedQueryStoryIdRef.current = storyIdFromQuery
     setMobileTab('resultado')
     handleSelectHistory(storyIdFromQuery)
-  }, [handleSelectHistory, storyIdFromQuery, userId])
+  }, [handleSelectHistory, storyIdFromQuery, userId, isSubmitting, isSavingEdits])
 
   const reviewStory = useMemo(() => {
     if (!result) return null
@@ -486,7 +487,7 @@ function ToolPage() {
         }
         canRetry={showStoryDeepLinkError || Boolean(formValues.problemContext.trim())}
         onRetry={showStoryDeepLinkError ? handleRetryStoryDeepLink
-          : workspaceError?.quotaReached ? null : handleSubmitWithProject}
+          : workspaceError?.quotaReached ? null : () => handleSubmitStory({ retry: true, projectId: selectedProjectId || null })}
         retryLabel={showStoryDeepLinkError ? t('try_loading_again') : undefined}
         secondaryAction={
           showStoryDeepLinkError || workspaceError?.quotaReached
@@ -514,6 +515,7 @@ function ToolPage() {
         isSavingEdits={isSavingEdits}
         canEdit={canEditSelectedStory}
         onRefineStory={handleRefineStory}
+        interfaceLanguage={language}
         isRefining={isSubmitting}
         refineRequestId={refineRequestId}
         attentionRequestId={attentionRequestId}
@@ -604,8 +606,9 @@ function ToolPage() {
 
   return (
     <div className="tool-page story-workspace">
-      {language === 'en' && <p className="workspace-language-note">{t('generation_language_notice')}</p>}
-
+      {!reviewStory && saveMessage === 'generation_saved_in_history' && (
+        <p role="status">{t('generation_saved_in_history')}</p>
+      )}
       <nav className="workspace-tabs" aria-label={t('workspace_sections')}>
         {TABS.map((tab) => (
           <button
