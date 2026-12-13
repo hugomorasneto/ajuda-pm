@@ -89,3 +89,33 @@ Deno.test('rejects invalid lists, duplicates, wrong language and generic titles 
     objective: 'Quando o horário estiver indisponível, o sistema deve manter a reserva original.',
   }, 'en').error, 'LANGUAGE_MISMATCH')
 })
+
+Deno.test('guards against unrequested timing and error messages in both languages without blocking explicit instructions', () => {
+  const output = { ...artifact, qa_checklist: [...artifact.qa_checklist, 'Verify that an error message appears immediately.'] }
+  for (const source of ['Revisar a alteração.', 'Show a message.', 'Apply immediately.']) {
+    assert.equal(validateBilingualArtifact(output, 'en', source).error, 'INVALID_GENERATION')
+  }
+  for (const source of ['Exibir mensagem imediatamente.', 'Show an error message right away.']) {
+    assert.equal(validateBilingualArtifact(output, 'en', source).error, undefined)
+  }
+  const pt = {
+    ...artifact, title: 'Reservar consulta', objective: 'Garantir um horário.',
+    user_story: 'Como paciente, quero reservar uma consulta, para garantir um horário.',
+    qa_checklist: ['Validar disponibilidade.', 'Verificar data.', 'Exibir mensagem de erro imediatamente.'],
+    acceptance_criteria: ['Escolher o horário.', 'Exibir a data.', 'Reservar a consulta.'],
+  }
+  assert.equal(validateBilingualArtifact(pt, 'pt-BR', 'Reserve a time.').error, 'INVALID_GENERATION')
+  assert.equal(validateBilingualArtifact(pt, 'pt-BR', 'Show an error message instantly.').error, undefined)
+})
+
+Deno.test('preserves review steps and avoids assigning a clock origin to an unspecified window', () => {
+  const source = 'A editora revisa o texto e aprova a publicação.'
+  assert.equal(validateBilingualArtifact(artifact, 'en', source).error, 'INVALID_GENERATION')
+  const reviewed = { ...artifact, acceptance_criteria: ['Review the text before approval.', ...artifact.acceptance_criteria] }
+  assert.equal(validateBilingualArtifact(reviewed, 'en', source).error, undefined)
+  const timed = { ...artifact, objective: 'Respond within 48 hours of receipt.' }
+  assert.equal(validateBilingualArtifact(timed, 'en', 'Responder em 48 horas.').error, 'INVALID_GENERATION')
+  assert.equal(validateBilingualArtifact(timed, 'en', 'Responder em 48 horas após receber o aviso.').error, undefined)
+  assert.equal(validateBilingualArtifact({ ...artifact, objective: 'Respond within 48 hours.' }, 'en',
+    'Responder em 48 horas.').error, undefined)
+})

@@ -50,7 +50,12 @@ globalThis.fetch = async (url, init) => {
     const providerRequest = JSON.parse(init.body)
     const prompt = providerRequest.contents[0].parts[0].text
     if (providerRequest.systemInstruction) {
-      assert.ok(providerRequest.generationConfig.responseJsonSchema)
+      const config = providerRequest.generationConfig
+      assert.equal(config.thinkingConfig.thinkingLevel, 'MEDIUM')
+      const properties = config.responseJsonSchema.properties
+      for (const field of ['acceptance_criteria', 'business_rules', 'gaps', 'qa_checklist']) {
+        assert.ok(properties[field].description)
+      }
       const english = providerRequest.systemInstruction.parts[0].text.includes('in English.')
       const translated = english && !prompt.includes('WRONG_LANGUAGE')
       const values = translated ? {
@@ -73,6 +78,8 @@ globalThis.fetch = async (url, init) => {
         notes: 'Revisar o texto com a recepção.',
       }
       if (prompt.includes('COMPETIR_V2')) values.gaps.push('How is a conflict communicated?')
+      if (prompt.includes('EXTRA_DEADLINE')) values.acceptance_criteria.push('Apply the change immediately.')
+      if (prompt.includes('EXTRA_UI')) values.qa_checklist.push('Check the error message.')
       if (prompt.includes('NO_CRITERIA')) values.acceptance_criteria = []
       if (prompt.includes('COMPETIR_V2')) {
         providerEntered()
@@ -84,6 +91,7 @@ globalThis.fetch = async (url, init) => {
       providerEntered()
       await new Promise((resolve) => { resumeProvider = resolve })
     }
+    assert.equal(providerRequest.generationConfig.thinkingConfig, undefined)
     const text = prompt.includes('FAIL_GEMINI') ? 'invalid provider response' : JSON.stringify({
       title: 'Recuperação de acesso',
       objective: 'Garantir recuperação segura de acesso.',
@@ -239,6 +247,8 @@ await generate(pro, { ...clinical, input_context: 'Ambiguous legacy envelope' },
 await generate(pro, { ...clinical, schema_version: 3 }, 400, 'INVALID_INPUT')
 await generate(pro, { ...clinical, input: { ...clinical.input, user_id: free } }, 400, 'INVALID_INPUT')
 assert.equal(providerCalls, beforeProvider)
+await generate(pro, bilingualDraft('EXTRA_DEADLINE'), 502, 'INVALID_GENERATION')
+await generate(pro, bilingualDraft('EXTRA_UI'), 502, 'INVALID_GENERATION')
 await generate(pro, bilingualDraft('NO_CRITERIA'), 502, 'INVALID_GENERATION')
 await generate(pro, bilingualDraft('WRONG_LANGUAGE'), 502, 'LANGUAGE_MISMATCH')
 assert.equal((await usage(pro)).usage_count, beforeBilingual)

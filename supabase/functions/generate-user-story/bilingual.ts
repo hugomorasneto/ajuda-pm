@@ -66,19 +66,50 @@ export function parseBilingualRequest(value: unknown) {
   } as const
 }
 
+const listDescriptions = {
+  acceptance_criteria: 'Observable results of stated actions. Split trigger, effect and retained state. No extra UI, deadlines, validation steps or inferred restrictions.',
+  business_rules: 'Explicit constraints only. Keep example amounts and identifiers scoped to the example. Default to [].',
+  gaps: 'Default to []. Only ask about a decision the author explicitly marks as undecided. Never brainstorm possible questions.',
+  qa_checklist: 'Test the supplied success path and exceptions. Each check names a condition and expected result directly supported by the brief.',
+}
+
 export const artifactSchema = {
   type: 'object',
   properties: {
     ...Object.fromEntries(textKeys.map((key) => [key, { type: 'string' }])),
     ...Object.fromEntries(listKeys.map((key) => {
       const required = key === 'acceptance_criteria' || key === 'qa_checklist'
-      return [key, { type: 'array', items: { type: 'string' }, minItems: required ? 3 : 0, maxItems: required ? 6 : 5 }]
+      return [key, { type: 'array', description: listDescriptions[key], items: { type: 'string' }, minItems: required ? 3 : 0, maxItems: required ? 6 : 5 }]
     })),
   },
   required: [...textKeys, ...listKeys],
 }
 
-export function bilingualInstructions(language: StoryLanguage) {
+// Limit these checks to explicit commitments. A question about an option is not a requirement.
+const commitments = [
+  {
+    source: /\b(?:messag|mensag|notifi|avis|alert|inform|feedback|sinaliz|flag|indica|warn|communicat|comunic|orient|explic|prompt|told|tell|show|exib|mostr|erro|error|display|report|relat|respost|response)/iu,
+    result: /\b(?:error messages?|mensage(?:m|ns) de erro)\b/iu,
+    instruction: 'No error message is specified. In failures describe the state of the data only. Do not add a message to criteria or QA.',
+  },
+  {
+    source: /\b(?:imediat|immediat|instant|real[- ]time|tempo real|right away|na hora|sem demora|without delay|as soon as|assim que|once\b|single[- ]use|uso único|uma vez|única vez)/iu,
+    result: /\b(?:immediately|instantly|imediatamente|instantaneamente)\b/iu,
+    instruction: 'No instant response time is specified. State the resulting behavior without adding timing guarantees.',
+  },
+]
+
+const reviewAndDecide = /\b(?:revisa(?:r|m)?|reviews?)\b[^.!?\n]{0,100}\b(?:e|antes de|and|then|before)[,\s]+(?:to )?(?:confirm|aprov|approv|submit|envi)/iu
+const reviewAction = /\b(?:revis|review|verific|chec|check|inspe|confer|confir[ao]\b|examin|analisa|analy[sz]e|preview|consult|assess|visualiz|view)/iu
+const duration = /\b\d+\s*(?:seconds?|segundos?|minutes?|minutos?|hours?|horas?|days?|dias?)\b/iu
+const origin = /\b(?:recei|receb|emit|emiss|issu|generat|gera[çdr]|cria[çdr]|creat|entreg|deliver|envi|sent|send|dispatch|expedi|começ|in[ií]ci|start|desde|from|after|após|a partir)/iu
+const addedOrigin = /\b(?:seconds?|segundos?|minutes?|minutos?|hours?|horas?|days?|dias?)\s+(?:of|from|after|following|since|da|do|após|desde|a partir d[aeo])\s+(?:(?:its|the|a|o|seu|sua|link)\s+){0,3}(?:recei|receb|emit|emiss|issu|generat|gera[çdr]|cria[çdr]|creat|entreg|deliver|envi|sent|send|dispatch|expedi)/iu
+
+function unsupportedCommitments(source: string) {
+  return commitments.filter(({ source: signal }) => !signal.test(source))
+}
+
+export function bilingualInstructions(language: StoryLanguage, source: string) {
   const structure = language === 'en'
     ? 'English. Write the story as “As a [role], I want [action], so that [benefit]”.'
     : 'Brazilian Portuguese. Write the story as “Como [papel], quero [ação], para [benefício]”.'
@@ -90,17 +121,19 @@ export function bilingualInstructions(language: StoryLanguage) {
     'Supply 3–6 concise, distinct, observable acceptance criteria and 3–6 distinct QA checks grounded in the brief.',
     'Cover every stated exception explicitly. QA must exercise one complete success path and each specified failure, with the expected observable outcome.',
     'When a base and feedback are supplied, apply the feedback by revising the affected sections substantively. Never just repeat the base. Preserve the other requirements.',
-    'Do not invent policies, thresholds or facts. Where the brief is short, separate its conditions, effects and exceptions into test cases.',
-    'Do not require extra notifications, messages, confirmations, permissions, statuses, restrictions or billing actions to fill a list. Use questions for consequential uncertainties.',
-    'If the actor is limited by a threshold, keep the rule scoped to that actor. Preserve unknowns about other actors.',
-    'Use at most five business rules and five gaps. Put missing decisions in gaps as questions. Use empty lists when appropriate.',
-    'Every rule, QA check and note must trace to a stated requirement or a necessary observable consequence.',
-    'Do not expand a scoped example into an exclusive eligibility rule. Preserve negation, order, exceptions and uncertainty.',
-    'For gaps, take only unresolved decisions explicitly mentioned in the data and rephrase each as one question. Otherwise return [].',
-    'For business_rules, translate only explicit constraints in the brief. Omit inferred rules, even plausible ones.',
-    'A story about one entity state does not set policy for other states. Do not add words like only or exclusively unless explicitly required.',
-    'Describe capability and outcome. Avoid prescribing display format, layout or workflow steps beyond the supplied ones.',
-    'Never prescribe implementation mechanisms, infrastructure, extra screens, side effects or audit/history features unless requested.',
+    'Treat the brief as a closed set of facts. For each sentence verify which exact input supports it. Remove unsupported sentences.',
+    'Describe a specific instance as such. Do not universalize an example, assume a mechanism, decide an open issue or infer the opposite case.',
+    'For terse inputs, test different observations of the same behavior. Never add messages, confirmations, actors, statuses, timing or failure cases to reach three items.',
+    'Example of decomposing an action: "A reader moves a book from shelf A to shelf B" implies the book appears on B, leaves A and remains the same book. It implies no alerts, extra steps or rules about other shelves.',
+    'Use gaps only if the supplied data explicitly says a decision is pending. Translate that decision into a question. Otherwise gaps must be [].',
+    'Preserve every actor action in sequence, including any review before a decision. Preserve the exact scope of each condition. Never invent a starting event for a duration.',
+    ...(reviewAndDecide.test(source) ? [
+      'Include a distinct observable acceptance criterion for the requested review BEFORE the decision. Explicitly name what the actor reviews. A decision alone is incomplete.',
+    ] : []),
+    ...(duration.test(source) && !origin.test(source) ? [
+      'Use ONLY the duration. Do not choose a clock origin. Never mention receipt, creation, issue, generation or delivery as the start. State expiry relative to the supplied window alone everywhere.',
+    ] : []),
+    ...unsupportedCommitments(source).map(({ instruction }) => instruction),
     'Use notes only for context explicitly labeled as notes, otherwise return an empty string.',
     'Use natural everyday product vocabulary in the requested language, including translated terminology for common domain concepts.',
     'Check every list against the input and remove invented requirements before returning the artifact.',
@@ -127,7 +160,7 @@ export function repeatsBase(artifact: Record<string, string | string[]>, base: R
   return [...textKeys, ...listKeys].every((key) => canonical(artifact[key]) === canonical(base[key]))
 }
 
-export function validateBilingualArtifact(value: unknown, language: StoryLanguage) {
+export function validateBilingualArtifact(value: unknown, language: StoryLanguage, source?: string) {
   const raw = record(value)
   if (!raw || textKeys.some((key) => typeof raw[key] !== 'string')) return { error: 'INVALID_GENERATION' } as const
   const texts = Object.fromEntries(textKeys.map((key) => [
@@ -164,6 +197,20 @@ export function validateBilingualArtifact(value: unknown, language: StoryLanguag
   }
   if (lists.acceptance_criteria.length < 3 || lists.qa_checklist.length < 3) {
     return { error: 'INVALID_GENERATION' } as const
+  }
+
+  if (source !== undefined) {
+    const requirements = [...lists.acceptance_criteria, ...lists.business_rules, ...lists.qa_checklist]
+    if (reviewAndDecide.test(source) && !lists.acceptance_criteria.some((line) => reviewAction.test(line))) {
+      return { error: 'INVALID_GENERATION' } as const
+    }
+    if (duration.test(source) && !origin.test(source) &&
+      [title, objective, user_story, ...requirements].some((line) => addedOrigin.test(line))) {
+      return { error: 'INVALID_GENERATION' } as const
+    }
+    if (unsupportedCommitments(source).some(({ result }) => requirements.some((line) => result.test(line)))) {
+      return { error: 'INVALID_GENERATION' } as const
+    }
   }
 
   const visible = [...Object.values(texts), ...Object.values(lists).flat()]

@@ -504,10 +504,12 @@ Deno.serve(async (req) => {
     ].filter((item, index, arr) => item && arr.indexOf(item) === index)
 
     const reference = reservation.base ? { ...reservation.base, ...bilingual?.input.draft_changes } : null
+    const feedback = inputAdjustment || bilingual?.input.regeneration_instruction
+    const source = [inputContext, inputRequirements, feedback, ...Object.values(reference ?? {})].join('\n')
     const prompt = bilingual ? JSON.stringify({
       brief: inputContext,
       requirements: inputRequirements,
-      feedback: inputAdjustment || bilingual.input.regeneration_instruction,
+      feedback,
       base: reference,
     }) : buildPrompt(inputContext, inputRequirements, inputAdjustment)
     let rawText = ''
@@ -527,13 +529,16 @@ Deno.serve(async (req) => {
           body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: prompt }] }],
             ...(bilingual ? {
-              systemInstruction: { parts: [{ text: bilingualInstructions(bilingual.language) }] },
+              systemInstruction: { parts: [{ text: bilingualInstructions(bilingual.language, source) }] },
             } : {}),
             generationConfig: {
               temperature: 0.25,
               topP: 0.9,
               responseMimeType: 'application/json',
               ...(bilingual ? { responseJsonSchema: artifactSchema } : {}),
+              ...(bilingual && model === 'gemini-3.1-flash-lite'
+                ? { thinkingConfig: { thinkingLevel: 'MEDIUM' } }
+                : {}),
             },
           }),
         },
@@ -570,7 +575,7 @@ Deno.serve(async (req) => {
     const parsed = safeJsonParse(rawText) as Partial<GenerationResponse> | null
     let normalized: GenerationResponse
     if (bilingual) {
-      const validation = validateBilingualArtifact(parsed, bilingual.language)
+      const validation = validateBilingualArtifact(parsed, bilingual.language, source)
       if (validation.error) return responseJson({ code: validation.error }, 502)
       if (reference && (inputAdjustment || bilingual.input.regeneration_instruction) &&
         (repeatsBase(validation.artifact, reference) || repeatsBase(validation.artifact, reservation.base!))) {

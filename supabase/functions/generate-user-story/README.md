@@ -11,7 +11,7 @@ Execute `pwsh -NoProfile -File scripts/test-free-quota-local.ps1` na raiz para t
 ## Required environment variables
 
 - `GEMINI_API_KEY`: API key for Google Gemini.
-- `GEMINI_MODEL` define o modelo primário. O padrão da v2 é `gemini-3.1-flash-lite` e o da v1 é `gemini-flash-latest`. Uma configuração explícita do ambiente prevalece.
+- `GEMINI_MODEL` define o modelo primário. O padrão da v2 é `gemini-3.1-flash-lite` e o da v1 é `gemini-flash-latest`. Uma configuração explícita do ambiente prevalece. A v2 solicita raciocínio médio apenas para `gemini-3.1-flash-lite`. Isso pode aumentar o tempo e o consumo de tokens. O esquema orienta o modelo a limitar os critérios aos fatos fornecidos. A pontuação estrutural não garante fidelidade semântica.
 - `GEMINI_FALLBACK_MODELS` (optional): lista separada por vírgula para fallback.
   O contrato v2 só tenta outros modelos se houver alternativas configuradas.
 
