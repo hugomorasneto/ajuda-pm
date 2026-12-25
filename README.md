@@ -113,6 +113,12 @@ O arquivo público `release.json` identifica o commit do build, a ativação dos
 
 Leia o [guia de contribuição](CONTRIBUTING.md) e as [instruções para relatar problemas de segurança](SECURITY.md).
 
+## Apoie o trabalho aberto
+
+[Patrocine Hugo Moraes Neto no GitHub Sponsors](https://github.com/sponsors/hugomorasneto?metadata_campaign=prodforge_readme) para ajudar a manter os exemplos bilíngues e os testes de importação e exportação de histórias do ProdForge. O patrocínio é opcional e não inclui acesso ao Pro, créditos de IA ou suporte prioritário.
+
+[Support Hugo Moraes Neto on GitHub Sponsors](https://github.com/sponsors/hugomorasneto?metadata_campaign=prodforge_readme) to help maintain bilingual examples and tests for importing and exporting user stories in ProdForge. Sponsorship is optional and does not include Pro access, AI credits or priority support.
+
 ## Licença
 
 O código próprio e a documentação identificados no [escopo da licença](docs/escopo-da-licenca.md) estão sob a [licença MIT](LICENSE). A marca ProdForge, os ativos visuais, o conteúdo editorial e os materiais de terceiros têm tratamento separado.
